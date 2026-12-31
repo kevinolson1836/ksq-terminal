@@ -26,6 +26,7 @@ small { color: var(--soft); font-size: 12px; }
 .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .logo { height: 24px; flex: none; }
 .logo-arm { fill: var(--accent); }
+.row kbd { margin-left: auto; }
 .icon-button { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 4px; color: var(--soft); }
 .icon-button:hover { background: var(--hover); color: var(--fg); }
 
