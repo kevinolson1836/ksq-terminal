@@ -572,6 +572,31 @@ mod tests {
         assert!(log.contains("[Session finished with code 3]"), "{log}");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_shells_run_and_log() {
+        for (shell, sum) in [("cmd.exe", "set /a 20+22"), ("powershell.exe", "20+22")] {
+            let d = tempfile::tempdir().unwrap();
+            let r = Rec::default();
+            let s = Session::open(&req(Target::Local { shell: shell.into() }, d.path()), d.path(), Box::new(r.clone())).unwrap();
+            // Windows may ask where the cursor is and wait. The real window answers by itself.
+            std::thread::sleep(Duration::from_millis(500));
+            if String::from_utf8_lossy(&r.0.lock().unwrap().0).contains("\x1b[6n") {
+                s.write("\x1b[1;1R");
+            }
+            r.wait("prompt", |t, _| t.contains('>'));
+            s.write(&format!("{sum}\r"));
+            r.wait("sum", |t, _| t.contains("42"));
+            s.write("exit\r");
+            r.wait("end", |_, e| e.is_some());
+            let log = std::fs::read_to_string(s.log_path.as_ref().unwrap()).unwrap();
+            println!("{log}");
+            assert!(log.contains(&format!(">> {sum}")) && log.contains("42") && !log.contains('\x1b'), "{log}");
+            assert!(!log.contains(">> \n") && !log.contains("1;1R"), "{log}");
+        }
+        assert!(on_path("ssh.exe"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn fast_output_pauses_until_read() {

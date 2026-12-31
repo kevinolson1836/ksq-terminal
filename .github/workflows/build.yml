@@ -30,7 +30,7 @@ jobs:
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - run: npm ci
       - run: npm test && npm run build
-      - run: cargo test
+      - run: cargo test -- --nocapture
         working-directory: src-tauri
       - run: npx tauri build ${{ matrix.args }}
       - name: Collect
