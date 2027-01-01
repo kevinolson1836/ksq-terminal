@@ -55,4 +55,4 @@ npx tauri build    # make an installer
 npm test && (cd src-tauri && cargo test)
 ```
 
-To publish, push a tag such as `v0.1.0`. GitHub builds all three systems and makes the release that the install command downloads.
+To publish, make a release on GitHub with a new tag such as `v0.1.0`, or push the tag. GitHub builds all three systems and adds the files that the install command downloads.
