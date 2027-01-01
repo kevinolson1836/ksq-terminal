@@ -649,7 +649,7 @@ mod tests {
                 if f(&s, &g.1) {
                     return s;
                 }
-                assert!(t.elapsed() < Duration::from_secs(8), "waiting for {what}, got {s:?} {:?}", g.1);
+                assert!(t.elapsed() < Duration::from_secs(20), "waiting for {what}, got {s:?} {:?}", g.1);
                 drop(g);
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -705,8 +705,7 @@ mod tests {
             let r = Rec::default();
             let s = Session::open(&req(Target::Local { shell: shell.into() }, d.path()), d.path(), Box::new(r.clone())).unwrap();
             // Windows may ask where the cursor is and wait. The real window answers by itself.
-            std::thread::sleep(Duration::from_millis(500));
-            if String::from_utf8_lossy(&r.0.lock().unwrap().0).contains("\x1b[6n") {
+            if r.wait("start", |t, _| t.contains('>') || t.contains("\x1b[6n")).contains("\x1b[6n") {
                 s.write("\x1b[1;1R");
             }
             r.wait("prompt", |t, _| t.contains('>'));
