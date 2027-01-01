@@ -1,0 +1,26 @@
+name: Website install command
+# Checks that the address in the README hands each system the right script.
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/website.yml, install/**]
+permissions: {}
+jobs:
+  windows:
+    runs-on: windows-latest
+    strategy: { fail-fast: false, matrix: { shell: [powershell, pwsh] } }
+    steps:
+      - shell: ${{ matrix.shell }}
+        run: |
+          $s = irm https://www.kevinolson.org/install
+          if ($s -isnot [string] -or $s -notmatch 'ksq-windows-x64-setup.exe') { throw "wrong script: $s" }
+          $errors = $null
+          [Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { throw $errors }
+          $c = irm https://www.kevinolson.org/terminal/settings.json
+          if ($c.theme -isnot [string]) { throw 'settings are wrong' }
+          'ok'
+  unix:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsSL https://www.kevinolson.org/install | sh -n && curl -fsSL kevinolson.org/install | grep -q AppImage
