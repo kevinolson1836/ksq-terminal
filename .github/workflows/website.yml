@@ -9,9 +9,9 @@ jobs:
   windows:
     runs-on: windows-latest
     strategy: { fail-fast: false, matrix: { shell: [powershell, pwsh] } }
+    defaults: { run: { shell: '${{ matrix.shell }}' } }
     steps:
-      - shell: ${{ matrix.shell }}
-        run: |
+      - run: |
           $s = irm https://www.kevinolson.org/install
           if ($s -isnot [string] -or $s -notmatch 'ksq-windows-x64-setup.exe') { throw "wrong script: $s" }
           $errors = $null
