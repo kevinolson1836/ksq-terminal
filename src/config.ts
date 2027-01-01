@@ -44,6 +44,8 @@ export const ACTIONS = {
   palette: ['Find a host or command', 'Ctrl+Shift+P'],
   settings: ['Settings', 'Ctrl+,'],
   close: ['Close tab', 'Ctrl+W'],
+  split: ['Split side by side', 'Ctrl+Shift+S'],
+  unsplit: ['Take this terminal out of the split', 'Ctrl+Shift+X'],
   duplicate: ['Open this session again', 'Ctrl+Shift+D'],
   nextTab: ['Next tab', 'Ctrl+ArrowRight'],
   prevTab: ['Previous tab', 'Ctrl+ArrowLeft'],

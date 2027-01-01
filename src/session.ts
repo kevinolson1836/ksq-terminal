@@ -37,6 +37,8 @@ export class Session {
   /** Field panel tools, for serial and telnet. */
   readonly panel?: Panel;
   tools = false;
+  /** Told how the session ended, each time that it does. */
+  onEnd?: (message: string) => void;
   finding = false;
   private probe?: Uint8Array[];
   private hidden = false;
@@ -159,6 +161,7 @@ export class Session {
 
   private finish(message: string) {
     if (this.status === 'ended') return;
+    queueMicrotask(() => this.onEnd?.(message));
     const clean = this.target.type === 'local' && message === 'Session finished';
     this.logging = false;
     this.set('ended', message);
@@ -166,7 +169,7 @@ export class Session {
     const left = this.panel?.overrides.length ?? 0;
     if (left) toast(`${this.name} disconnected with ${left} point${left > 1 ? 's' : ''} still overridden`, { bad: true });
     if (clean) this.hooks.finished(this);
-    else this.say(`${message}. Press Enter to ${this.target.type === 'local' ? 'start again' : 'reconnect'}.`);
+    else if (!this.onEnd || message !== 'Session finished') this.say(`${message}. Press Enter to ${this.target.type === 'local' ? 'start again' : 'reconnect'}.`);
   }
 
   /** The app's own words, set apart from what the session prints. */
@@ -312,7 +315,7 @@ export class Session {
 
   show(on: boolean) {
     this.el.classList.toggle('shown', on);
-    if (on) { this.unread = false; this.resize(); this.term.focus(); }
+    if (on) { this.unread = false; this.resize(); }
   }
 
   resize() {

@@ -26,7 +26,9 @@ Running it again updates the app and fetches the newest shared settings. Your ho
 | Ctrl+S | Serial: connects right away if one port is plugged in, at 115200 unless you change it |
 | Ctrl+N | Add a host by typing one line: `nas admin@10.0.0.5 #Home` `boiler COM4 9600 #School` or `AHU panel telnet 10.0.0.9 #School` |
 | Ctrl+Shift+P | Find a host or command, or connect to an address without saving it |
-| Ctrl+W | Close the tab (twice for a live SSH or serial session) |
+| Double-click a host | Connect. One click picks it, and right-click has edit, logs and more |
+| Ctrl+Shift+S | Split: show another terminal side by side, up to four. Ctrl+Shift+X takes one out |
+| Ctrl+W | Close the tab (twice for a live remote session). The x on the tab closes at once |
 | Ctrl+Left, Ctrl+Right | Change tab |
 | Ctrl+C, Ctrl+V | Copy a selection (or interrupt), paste |
 | Ctrl+Shift+E | Panel tools: overrides, live watch and checkout |
@@ -34,6 +36,16 @@ Running it again updates the app and fetches the newest shared settings. Your ho
 | Ctrl+Shift+L | Send a real Ctrl+L, which clears the screen in most shells |
 
 All of them can be changed in Settings.
+
+## Passwordless SSH
+
+**Set up passwordless login**, in a host's settings or its right-click menu, makes an ed25519 key in `~/.ssh` if you don't have one (RSA for old devices). It then copies the public half to the host's `authorized_keys`, and checks that it works. ssh asks for the password once in a tab, and the app never stores it. This works on hosts with a Unix shell, so most switches and Windows servers need their own steps.
+
+A new key has no passphrase, so anyone who can use your account on this computer can use it too.
+
+## Logs of one host
+
+Right-click a host and choose **Logs** for its last 10. From there, show all of them or only those between two dates. They are found by the host's name, and by its address for SSH and telnet.
 
 ## Field panels
 

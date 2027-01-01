@@ -109,6 +109,8 @@
     "palette": "Ctrl+Shift+P",
     "settings": "Ctrl+,",
     "close": "Ctrl+W",
+    "split": "Ctrl+Shift+S",
+    "unsplit": "Ctrl+Shift+X",
     "duplicate": "Ctrl+Shift+D",
     "nextTab": "Ctrl+ArrowRight",
     "prevTab": "Ctrl+ArrowLeft",

@@ -35,6 +35,9 @@ pub enum Target {
         jump: String,
         #[serde(default)]
         legacy: bool,
+        /// A key whose public half this session puts on the host, instead of opening a shell.
+        #[serde(default)]
+        install: String,
     },
     Serial {
         port: String,
@@ -201,7 +204,7 @@ fn plain(what: &str, s: &str, extra: &str) -> Result<(), String> {
 
 /// The ssh command's arguments. Nothing goes through a shell, and nothing typed can become an option.
 pub fn ssh_args(t: &Target) -> Result<Vec<String>, String> {
-    let Target::Ssh { host, user, port, key, jump, legacy } = t else { return Err("Not an SSH host".into()) };
+    let Target::Ssh { host, user, port, key, jump, legacy, .. } = t else { return Err("Not an SSH host".into()) };
     plain("address", host, ".-_:%")?;
     let mut a: Vec<String> = vec!["-o".into(), "ServerAliveInterval=30".into()];
     if let Some(p) = port {
@@ -230,7 +233,7 @@ pub fn ssh_args(t: &Target) -> Result<Vec<String>, String> {
 
 fn command(t: &Target) -> Result<CommandBuilder, String> {
     let mut cmd = match t {
-        Target::Ssh { .. } => {
+        Target::Ssh { install, .. } => {
             let exe = if cfg!(windows) { "ssh.exe" } else { "ssh" };
             if !on_path(exe) {
                 return Err(if cfg!(windows) {
@@ -241,6 +244,9 @@ fn command(t: &Target) -> Result<CommandBuilder, String> {
             }
             let mut c = CommandBuilder::new(exe);
             c.args(ssh_args(t)?);
+            if !install.is_empty() {
+                c.arg(crate::keys::install_command(Path::new(install))?);
+            }
             c
         }
         Target::Local { shell } => {
@@ -265,13 +271,18 @@ fn command(t: &Target) -> Result<CommandBuilder, String> {
     if cfg!(target_os = "macos") && std::env::var_os("LANG").is_none() {
         cmd.env("LANG", "en_US.UTF-8");
     }
+    clean_env(|v| cmd.env_remove(v));
+    Ok(cmd)
+}
+
+/// Names the variables that other programs must not inherit from this one.
+pub fn clean_env(mut remove: impl FnMut(&str)) {
     // An AppImage points these at its own files, which would break programs run in the shell.
     if std::env::var_os("APPIMAGE").is_some() {
         for v in ["LD_LIBRARY_PATH", "GDK_PIXBUF_MODULE_FILE", "GTK_PATH", "GTK_EXE_PREFIX", "GTK_DATA_PREFIX", "GTK_IM_MODULE_FILE", "GIO_MODULE_DIR", "GIO_EXTRA_MODULES", "GSETTINGS_SCHEMA_DIR", "PYTHONHOME", "PYTHONPATH", "PERLLIB", "QT_PLUGIN_PATH", "APPDIR", "APPIMAGE", "ARGV0"] {
-            cmd.env_remove(v);
+            remove(v);
         }
     }
-    Ok(cmd)
 }
 
 fn framing(s: &str) -> Result<(DataBits, Parity, StopBits), String> {
@@ -650,7 +661,7 @@ mod tests {
     }
 
     fn ssh(host: &str, user: &str) -> Target {
-        Target::Ssh { host: host.into(), user: user.into(), port: Some(2222), key: String::new(), jump: String::new(), legacy: false }
+        Target::Ssh { host: host.into(), user: user.into(), port: Some(2222), key: String::new(), jump: String::new(), legacy: false, install: String::new() }
     }
 
     #[test]

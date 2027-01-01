@@ -4,7 +4,7 @@
 use chrono::Local;
 use regex::Regex;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use vte::{Params, Parser, Perform};
@@ -243,6 +243,42 @@ pub fn safe_name(name: &str) -> String {
         .collect();
     let s = s.trim_matches(|c| c == '.' || c == '_').to_string();
     if s.is_empty() { "session".into() } else { s }
+}
+
+#[derive(serde::Serialize, Debug)]
+pub struct Found {
+    pub path: PathBuf,
+    /// Local time, as "2026-12-31 17:20:05".
+    pub started: String,
+    pub size: u64,
+}
+
+/// Every log of one host, newest first: those with its name, and those with its address ("10.0.0.5:22")
+/// from before it was renamed.
+pub fn find(dir: &Path, name: &str, address: &str) -> Vec<Found> {
+    use std::io::{BufRead, BufReader};
+    let mut v = vec![];
+    for day in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let date = day.file_name().to_string_lossy().into_owned();
+        if chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_err() {
+            continue;
+        }
+        for f in fs::read_dir(day.path()).into_iter().flatten().flatten() {
+            let path = f.path();
+            let file = f.file_name().to_string_lossy().into_owned();
+            let Some(time) = file.get(..8).filter(|_| file.ends_with(".log")) else { continue };
+            let Ok(open) = File::open(&path) else { continue };
+            let mut lines = BufReader::new(open.take(2000)).lines().map_while(Result::ok);
+            let title = lines.next().unwrap_or_default();
+            let about = lines.next().unwrap_or_default();
+            let to = about.strip_prefix("# SSH ").or_else(|| about.strip_prefix("# Telnet ")).map(|a| a.rsplit('@').next().unwrap_or(a));
+            if title.strip_prefix("# ") == Some(name) || (!address.is_empty() && to == Some(address)) {
+                v.push(Found { started: format!("{date} {}", time.replace('-', ":")), size: f.metadata().map_or(0, |m| m.len()), path });
+            }
+        }
+    }
+    v.sort_by(|a, b| (&b.started, &b.path).cmp(&(&a.started, &a.path)));
+    v
 }
 
 impl Logger {
@@ -491,6 +527,25 @@ impl Drop for Logger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_logs_of_one_host() {
+        let d = tempfile::tempdir().unwrap();
+        let put = |day: &str, file: &str, head: &str| {
+            fs::create_dir_all(d.path().join(day)).unwrap();
+            fs::write(d.path().join(day).join(file), head).unwrap();
+        };
+        put("2026-12-30", "09-00-00_nas.log", "# nas\n# SSH admin@10.0.0.5:22\n");
+        put("2027-01-01", "08-00-00_nas.log", "# nas\n# SSH admin@10.0.0.9:22\n");
+        put("2027-01-01", "10-00-00_old.log", "# old name\n# SSH root@10.0.0.5:22\n");
+        put("2027-01-01", "11-00-00_nas2.log", "# nas2\n# SSH 10.0.0.55:22\n");
+        put("notes", "12-00-00_nas.log", "# nas\n");
+        put("2027-01-01", "x.log", "");
+        let at = |name: &str, a: &str| find(d.path(), name, a).into_iter().map(|f| f.started).collect::<Vec<_>>();
+        assert_eq!(at("nas", "10.0.0.5:22"), ["2027-01-01 10:00:00", "2027-01-01 08:00:00", "2026-12-30 09:00:00"]);
+        assert_eq!(at("nas2", ""), ["2027-01-01 11:00:00"]);
+        assert!(find(&d.path().join("none"), "nas", "").is_empty());
+    }
 
     fn log(f: impl FnOnce(&mut Logger)) -> Vec<String> {
         let dir = tempfile::tempdir().unwrap();

@@ -1,3 +1,4 @@
+mod keys;
 mod logger;
 mod session;
 mod store;
@@ -5,7 +6,7 @@ mod telnet;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use session::{Request, Session, Sink};
+use session::{Request, Session, Sink, Target};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -206,6 +207,24 @@ fn fetch_settings(url: String) -> Result<Value, String> {
 }
 
 #[tauri::command(async)]
+fn host_logs(log_dir: String, name: String, address: String) -> Vec<logger::Found> {
+    let dir = if log_dir.is_empty() { store::default_log_dir() } else { session::expand(&log_dir) };
+    logger::find(&dir, &name, &address)
+}
+
+#[tauri::command(async)]
+fn prepare_key(target: Target) -> Result<keys::Key, String> {
+    let Target::Ssh { key, legacy, .. } = &target else { return Err("Only SSH hosts use keys".into()) };
+    let home = dirs::home_dir().ok_or("Your home folder wasn't found")?;
+    keys::prepare(key, *legacy, &home.join(".ssh"))
+}
+
+#[tauri::command(async)]
+fn key_works(target: Target) -> Result<bool, String> {
+    keys::works(&target)
+}
+
+#[tauri::command(async)]
 fn show_path(app: AppHandle, path: PathBuf) -> Result<(), String> {
     let ok = path.is_dir() || path.extension().is_some_and(|e| e == "log" || e == "json");
     if !ok {
@@ -241,7 +260,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, save_hosts, serial_ports, open_session, write_session, ack_session,
             resize_session, set_baud, quiet_session, close_session, save_file, save_csv, open_file, pick_folder, fetch_settings,
-            show_path, open_link, clip_read, clip_write
+            host_logs, prepare_key, key_works, show_path, open_link, clip_read, clip_write
         ])
         .build(tauri::generate_context!())
         .expect("could not start the window")

@@ -46,6 +46,7 @@ small { color: var(--soft); font-size: 12px; }
 .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 10px; text-align: left; min-width: 0; }
 .row .icon { color: var(--soft); }
 .row:hover, .host:hover .row { background: var(--hover); }
+.host .row.on { background: color-mix(in srgb, var(--accent), transparent 78%); }
 .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .name { flex: 0 1 auto; }
 .addr { flex: 0 100 auto; min-width: 48px; margin-left: auto; font: 11.5px var(--mono); color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -71,14 +72,20 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .tab:hover .icon-button, .tab.active .icon-button { opacity: 1; }
 .tab.active { height: 41px; margin-bottom: -1px; background: var(--bg); color: var(--fg); }
 .tab.active .tab-name .icon { color: var(--accent); }
+.tab.together:not(.active) { color: var(--fg); background: var(--raised); }
 .tab.unread { color: var(--fg); font-weight: 600; }
 .tab.ended .tab-name span { text-decoration: line-through; }
-.new-tab { margin: 0 6px; }
+.new-tab { margin-left: 6px; }
 
 .work { display: flex; flex: 1; min-height: 0; position: relative; }
 .panes { position: relative; flex: 1; min-width: 0; min-height: 0; background: var(--bg); }
 .pane { position: absolute; inset: 8px 4px 4px 10px; visibility: hidden; }
 .pane.shown { visibility: visible; }
+/* In a split, a line on top marks the terminal that gets the keys. */
+.pane.split.focus::before { content: ''; position: absolute; inset: -8px -5px auto -10px; height: 2px; background: var(--accent); }
+.divider { position: absolute; top: 0; bottom: 0; z-index: 1; width: 9px; margin-left: -4px; cursor: col-resize; }
+.divider::before { content: ''; position: absolute; inset: 0 4px; background: var(--line); }
+.divider:hover::before { inset: 0 3px; background: var(--accent); }
 .empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 28px; }
 .empty .logo { height: 88px; color: var(--soft); }
 .empty dl { display: grid; grid-template-columns: auto auto; gap: 8px 18px; margin: 0; }
@@ -133,6 +140,19 @@ small.yellow, small .yellow { color: var(--yellow); }
 .sheet-in { width: min(520px, 92vw); padding: 20px; display: grid; gap: 14px; }
 .over-list { display: grid; gap: 8px; max-height: 40vh; overflow-y: auto; }
 textarea { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: inherit; resize: vertical; user-select: text; }
+
+input[type='date'] { height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); width: 140px; }
+.logs { display: grid; max-height: 46vh; overflow-y: auto; }
+.log-row { display: grid; grid-template-columns: 1.4fr 1fr 70px; align-items: center; height: 32px; padding: 0 8px; border-radius: 4px; text-align: left; font-variant-numeric: tabular-nums; }
+.log-row:hover { background: var(--hover); }
+.log-row small { text-align: right; }
+.sheet-in .buttons { align-items: center; }
+.key-box { display: flex; align-items: center; gap: 12px; }
+.menu { position: fixed; z-index: 8; min-width: 190px; padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); box-shadow: 0 8px 28px rgb(0 0 0 / 0.35); }
+.menu button { display: flex; justify-content: space-between; gap: 20px; align-items: center; width: 100%; height: 28px; padding: 0 10px; border-radius: 4px; text-align: left; white-space: nowrap; }
+.menu button:hover, .menu button:focus-visible { background: color-mix(in srgb, var(--accent), transparent 72%); outline: none; }
+.menu .bad { color: var(--red); }
+.menu hr { margin: 5px 0; }
 
 .findbar { display: flex; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .findbar input { flex: 1; }

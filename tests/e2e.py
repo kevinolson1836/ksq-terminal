@@ -9,7 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.environ.get('KSQ_APP', ROOT + '/src-tauri/target/release/ksq')
 OUT = '/tmp/e2e'
 HOME = OUT + '/home'
-shutil.rmtree(HOME, ignore_errors=True); os.makedirs(HOME)
+shutil.rmtree(OUT, ignore_errors=True); os.makedirs(HOME)
 json.dump({'shell': '/bin/bash'}, open(HOME + '/settings.json', 'w'))
 json.dump({'fontSize': 15, 'shell': '/bin/evil', 'logDir': '/evil'}, open(HOME + '/shared.json', 'w'))
 A, B = OUT + '/ttyA', OUT + '/ttyB'

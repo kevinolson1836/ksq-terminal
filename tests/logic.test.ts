@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { between } from '../src/logsdialog';
 import { applyShared, defaults, readHosts, readSettings, shareable, DEFAULT_RULES } from '../src/config';
 import { compile, match, patternError } from '../src/highlight';
 import { actionFor, combo } from '../src/keys';
@@ -76,5 +77,15 @@ describe('keys', () => {
     expect(actionFor('Ctrl+L', k)).toBe('local');
     expect(actionFor('Ctrl+Z', k)).toBeUndefined();
     expect(new Set(Object.values(k)).size).toBe(Object.values(k).length);
+  });
+});
+
+describe('logs of one host', () => {
+  it('filters by day, with both ends included', () => {
+    const logs = ['2027-01-01 10:00:00', '2026-12-31 23:59:59', '2026-12-30 00:00:00'].map((started) => ({ started, path: '', size: 0 }));
+    const at = (from: string, to: string) => between(logs, from, to).map((l) => l.started.slice(8, 10));
+    expect(at('', '')).toEqual(['01', '31', '30']);
+    expect(at('2026-12-31', '')).toEqual(['01', '31']);
+    expect(at('2026-12-30', '2026-12-31')).toEqual(['31', '30']);
   });
 });

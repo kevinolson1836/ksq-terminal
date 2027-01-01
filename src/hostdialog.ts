@@ -5,7 +5,7 @@ import { parseQuick } from './quickadd';
 
 interface Options {
   host?: Host; groups: string[]; ports: Port[]; baud: number;
-  save(host: Host, connect: boolean): void; remove(): void; done(): void;
+  save(host: Host, then?: 'connect' | 'key'): void; remove(): void; done(): void;
 }
 
 export function field(label: string, input: HTMLElement, note?: string, cls = '') {
@@ -41,8 +41,10 @@ export function hostDialog(o: Options) {
   const echo = h('input', { type: 'checkbox', checked: x?.echo });
   const problem = h('p', { class: 'problem', role: 'alert' });
 
+  const setKey = h('button', { type: 'button', class: 'quiet', onclick: () => submit('key') }, 'Set up passwordless login');
   const sshPart = h('div', { class: 'fields' },
     field('Address', host, undefined, 'wide'), field('Port', port), field('User', user), field('Key file', key),
+    h('div', { class: 'all key-box' }, setKey, h('small', {}, 'Saves this host, makes an SSH key if you don’t have one, and copies it over. You type the password one last time.')),
     h('details', { class: 'all', open: !!(x?.jump || x?.legacy) }, h('summary', {}, 'More SSH options'),
       h('div', { class: 'fields' }, field('Go through', jump, 'A jump host that can reach this one', 'wide'),
         h('label', { class: 'check all' }, legacy, 'Old device (allows outdated, weaker encryption)'))));
@@ -81,7 +83,7 @@ export function hostDialog(o: Options) {
     framing.value = q.framing ?? '8N1';
   } });
 
-  function submit(connect: boolean) {
+  function submit(then?: 'connect' | 'key') {
     const base = { id: '', group: group.value.trim() };
     let out: Host;
     if (type === 'telnet') {
@@ -100,7 +102,7 @@ export function hostDialog(o: Options) {
       if (!dev) return fail('Choose a port, like COM4 or /dev/ttyUSB0', device);
       out = { ...base, type, name: name.value.trim() || dev, device: dev, framing: framing.value, flow: flow.value, enter: enter.value, echo: echo.checked, ...(baud.value && { baud: Number(baud.value) }) };
     }
-    saved = () => o.save(out, connect);
+    saved = () => o.save(out, then);
     d.close();
   }
   function fail(message: string, at: HTMLElement) {
@@ -109,7 +111,7 @@ export function hostDialog(o: Options) {
   }
 
   let saved: (() => void) | undefined;
-  const form = h('form', { onsubmit: (e: Event) => { e.preventDefault(); submit(false); } },
+  const form = h('form', { onsubmit: (e: Event) => { e.preventDefault(); submit(); } },
     h('h2', {}, x ? `Edit ${x.name}` : 'Add a host'),
     x ? null : h('div', { class: 'quick-box' }, quick, h('small', {}, 'Type name, address and #group. For serial: ', h('code', {}, 'boiler COM4 9600 #School'), ' For telnet: ', h('code', {}, 'AHU panel telnet 10.0.0.9 #School'))),
     kind,
@@ -119,11 +121,11 @@ export function hostDialog(o: Options) {
       x ? h('button', { type: 'button', class: 'danger', onclick: () => { saved = o.remove; d.close(); } }, 'Delete') : null,
       h('span', { class: 'gap' }),
       h('button', { type: 'button', class: 'quiet', onclick: () => d.close() }, 'Cancel'),
-      h('button', { type: 'button', class: 'quiet', title: 'Ctrl+Enter', onclick: () => submit(true) }, 'Save and connect'),
+      h('button', { type: 'button', class: 'quiet', title: 'Ctrl+Enter', onclick: () => submit('connect') }, 'Save and connect'),
       h('button', { type: 'submit', class: 'primary' }, 'Save')),
     h('datalist', { id: 'groups' }, ...o.groups.map((g) => h('option', { value: g }))),
     h('datalist', { id: 'ports' }, ...o.ports.map((p) => h('option', { value: p.name }, p.label))));
-  form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(true); } });
+  form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit('connect'); } });
   const d = dialog('sheet', x ? `Edit ${address(x)}` : 'Add a host', () => { o.done(); saved?.(); }, form);
   setType(type);
   (x ? name : quick).focus();
