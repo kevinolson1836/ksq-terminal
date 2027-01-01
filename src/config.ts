@@ -17,16 +17,21 @@ export interface Settings {
   logDir: string;
   highlight: boolean;
   rules: Rule[];
+  /** Color rules for field panels. They come before the others, in serial and telnet sessions. */
+  panelRules: Rule[];
+  /** Menu letters need Enter on this kind of panel. */
+  panelEnter: boolean;
+  logPasswords: boolean;
   keys: Record<Action, string>;
   syncUrl: string;
 }
 
 export interface Host {
   id: string;
-  type: 'ssh' | 'serial';
+  type: 'ssh' | 'serial' | 'telnet';
   name: string;
   group: string;
-  // ssh
+  // ssh, and telnet for the first and third
   host?: string; user?: string; port?: number; key?: string; jump?: string; legacy?: boolean;
   // serial
   device?: string; baud?: number; framing?: string; flow?: string; enter?: string; echo?: boolean;
@@ -46,6 +51,8 @@ export const ACTIONS = {
   clear: ['Clear the screen and scrollback', 'Ctrl+Shift+K'],
   sendCtrlL: ['Send Ctrl+L to the session', 'Ctrl+Shift+L'],
   openLog: ["Open this session's log", 'Ctrl+Shift+O'],
+  panel: ['Show or hide the panel tools', 'Ctrl+Shift+E'],
+  findSpeed: ['Find the serial speed', 'Ctrl+Shift+U'],
   sidebar: ['Show or hide the host list', 'Ctrl+Shift+B'],
   bigger: ['Bigger text', 'Ctrl+='],
   smaller: ['Smaller text', 'Ctrl+-'],
@@ -64,6 +71,18 @@ export const DEFAULT_RULES: Rule[] = [
   { name: 'Dates and times', pattern: String.raw`\b\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?)?Z?\b|\b\d\d:\d\d:\d\d(?:\.\d+)?\b`, color: 'blue', on: true },
 ];
 
+/** Status and priority codes in point reports, from the APOGEE field panel manual. */
+export const PANEL_RULES: Rule[] = [
+  { name: 'Menus (so that the word Alarm in one is not red)', pattern: String.raw`^>[A-Za-z_]+(?:, ?[A-Za-z_]+)+[,?]`, color: 'white', on: true },
+  { name: 'Alarm, failed, trouble', pattern: String.raw`\*(?:A\d?|AC|F|T)\*`, color: 'red', on: true },
+  { name: 'Hand, out of service, off', pattern: String.raw`\*(?:HAND|ACK|ODSB|PDSB|P|O)\*|-[O0]-`, color: 'yellow', on: true },
+  { name: 'Normal', pattern: '-N-', color: 'green', on: true },
+  { name: 'Operator priority', pattern: String.raw`\b(?:OPER|BN0?8)(?=\s*$)`, color: 'magenta', on: true },
+  { name: 'Other priorities', pattern: String.raw`\b(?:SMOKE|EMER|PDL|BN\d{1,2})(?=\s*$)`, color: 'yellow', on: true },
+  { name: 'Commanded', pattern: String.raw`\bcommanded to .+$`, color: 'magenta', on: true },
+  { name: 'Released', pattern: String.raw`\breleased\b`, color: 'green', on: true },
+];
+
 export const defaults = (): Settings => ({
   theme: 'ksquare',
   fontFamily: 'JetBrains Mono',
@@ -79,6 +98,9 @@ export const defaults = (): Settings => ({
   logDir: '',
   highlight: true,
   rules: DEFAULT_RULES.map((r) => ({ ...r })),
+  panelRules: PANEL_RULES.map((r) => ({ ...r })),
+  panelEnter: false,
+  logPasswords: true,
   keys: Object.fromEntries(Object.entries(ACTIONS).map(([k, v]) => [k, v[1]])) as Record<Action, string>,
   syncUrl: 'https://www.kevinolson.org/terminal/settings.json',
 });
@@ -90,14 +112,17 @@ export function readSettings(saved: unknown): Settings {
   const s = obj(saved);
   const out = defaults();
   for (const k of Object.keys(out) as (keyof Settings)[]) {
-    if (k === 'rules' || k === 'keys' || typeof s[k] !== typeof out[k]) continue;
+    if (k === 'rules' || k === 'panelRules' || k === 'keys' || typeof s[k] !== typeof out[k]) continue;
     (out as unknown as Record<string, unknown>)[k] = s[k];
   }
-  if (Array.isArray(s.rules)) {
-    out.rules = s.rules.map(obj).filter((r) => typeof r.pattern === 'string').map((r) => ({
-      name: String(r.name ?? ''), pattern: String(r.pattern), color: String(r.color ?? 'yellow'),
-      ignoreCase: r.ignoreCase === true, on: r.on !== false,
-    }));
+  for (const k of ['rules', 'panelRules'] as const) {
+    const list = s[k];
+    if (Array.isArray(list)) {
+      out[k] = list.map(obj).filter((r) => typeof r.pattern === 'string').map((r) => ({
+        name: String(r.name ?? ''), pattern: String(r.pattern), color: String(r.color ?? 'yellow'),
+        ignoreCase: r.ignoreCase === true, on: r.on !== false,
+      }));
+    }
   }
   for (const [k, v] of Object.entries(obj(s.keys))) if (k in ACTIONS && typeof v === 'string') out.keys[k as Action] = v;
   if (!['left', 'right'].includes(out.sidebar)) out.sidebar = 'left';
@@ -108,7 +133,7 @@ export function readSettings(saved: unknown): Settings {
 }
 
 /** Settings that belong to one computer. They are never taken from the website or put in a shared file. */
-export const THIS_COMPUTER = ['shell', 'logDir', 'log', 'syncUrl'] as const;
+export const THIS_COMPUTER = ['shell', 'logDir', 'log', 'logPasswords', 'syncUrl'] as const;
 
 export function shareable(s: Settings): Partial<Settings> {
   const out: Partial<Settings> = { ...s };
@@ -127,9 +152,9 @@ export const newId = () => crypto.randomUUID();
 export function readHosts(saved: unknown): Host[] {
   if (!Array.isArray(saved)) return [];
   return saved.map(obj)
-    .filter((h) => (h.type === 'ssh' && typeof h.host === 'string') || (h.type === 'serial' && typeof h.device === 'string'))
+    .filter((h) => ((h.type === 'ssh' || h.type === 'telnet') && typeof h.host === 'string') || (h.type === 'serial' && typeof h.device === 'string'))
     .map((h) => ({ ...h, id: String(h.id || newId()), name: String(h.name || h.host || h.device), group: String(h.group ?? '') }) as unknown as Host);
 }
 
 export const address = (h: Host): string =>
-  h.type === 'serial' ? `${h.device} · ${h.baud ?? ''}`.replace(/ · $/, '') : `${h.user ? `${h.user}@` : ''}${h.host}${h.port && h.port !== 22 ? `:${h.port}` : ''}`;
+  h.type === 'serial' ? `${h.device} · ${h.baud ?? ''}`.replace(/ · $/, '') : `${h.user ? `${h.user}@` : ''}${h.host}${h.port && h.port !== (h.type === 'telnet' ? 23 : 22) ? `:${h.port}` : ''}`;

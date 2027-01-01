@@ -1,0 +1,133 @@
+/**
+ * A pretend PXC with the menus, prompts and reports of the APOGEE BACnet field panel manual (125-3020).
+ * By itself:  node tests/fakepanel.ts 2323          then connect to  telnet 127.0.0.1:2323
+ *             node tests/fakepanel.ts /dev/pts/3 19200 /dev/pts/2   serial, unreadable unless the other side is at 19200
+ * Logon: any initials, password "panel".
+ */
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as net from 'node:net';
+
+interface Point { name: string; desc: string; value: string; unit: string; status: string; slots: Map<number, string> }
+const TOP = 'Point, Application, Time, Message, Cancel, System, passWord, Bye';
+const POINT = 'Log, Display, Command, Edit, Operation, Monitor, Alarm,\r\n Trend, Quit';
+type State = { menu: string; keys: Record<string, () => void> } | { ask: string; then: (v: string) => void; hide?: boolean };
+
+export class FakePanel {
+  points: Point[] = [
+    ['BLD990.AHU01.MAD', 'MIXED AIR DMPR', '11.0', '', '-N-'], ['BLD990.AHU01.SAT', 'SUPPLY AIR TEMP', '55.2', 'DEG F', '-N-'],
+    ['BLD990.AHU01.RFN', 'RETURN FAN', 'OFF', '', '*A*'], ['BLD990.AHU01.OAT', 'OUTSIDE AIR (N) TEMP', '-4.5', 'DEG F', '*F*'],
+    ['BLD990.FLR01.RM101.TEC:ROOM TEMP', 'RM101 TEC RM TMP', '74.0', 'DEG F', '-N-'],
+  ].map(([name, desc, value, unit, status]) => ({ name, desc, value, unit, status, slots: new Map() }));
+  drift = true;
+  received = '';
+  private state!: State;
+  private typed = '';
+  private out: (s: string) => void;
+  constructor(out: (s: string) => void, loggedOn = false) { this.out = out; if (loggedOn) this.top(); else this.hello(); }
+
+  private menu(menu: string, keys: Record<string, () => void>) { this.state = { menu, keys }; this.out(`\r\n>${menu}? `); }
+  private ask(ask: string, then: (v: string) => void, hide = false) { this.state = { ask, then, hide }; this.typed = ''; this.out(`\r\n>${ask}`); }
+  private again() { if ('menu' in this.state) this.out(`\r\n>${this.state.menu}? `); else this.out(`\r\n>${this.state.ask}`); }
+  private say(s: string) { this.out(`\r\n${s}`); }
+
+  hello() { this.menu('Time, Message, Cancel, Hello', { H: () => this.ask('Enter user initials : ', () => this.ask('Enter user password : ', (p) => {
+    if (p !== 'panel') { this.say('Logon failed'); return this.hello(); }
+    this.say('14:20:04 07/09/2008 WED Logged on successfully Field panel <13933>');
+    this.say('User: <KSQ> <Technician>');
+    this.top();
+  }, true)) }); }
+  private top() { this.menu(TOP, { P: () => this.point(), B: () => this.ask('Are you sure (Y/N) : ', (v) => (/^y/i.test(v) ? this.hello() : this.top())) }); }
+  private point() { this.menu(POINT, {
+    L: () => this.ask('Point name : ', (v) => this.log(v)), C: () => this.command(), O: () => this.operation(), Q: () => this.top(),
+  }); }
+  private find(v: string) { const re = new RegExp(`^${v.replace(/[.]/g, '\\.').replace(/\*/g, '.*') || '.*'}$`, 'i'); return this.points.filter((p) => re.test(p.name)); }
+
+  private log(v: string) {
+    const rows = this.find(v);
+    if (!rows.length) { this.say('Point not found'); return this.ask('Point name : ', (x) => this.log(x)); }
+    this.say('07/09/2008 WED               POINT LOG REPORT              14:22');
+    this.say('Point name');
+    this.say('         :Suffix       (Description)      Value/State    Status Priority');
+    this.say('-'.repeat(75));
+    for (const p of rows) {
+      if (this.drift && p.name.endsWith('SAT') && !p.slots.size) p.value = (parseFloat(p.value) + 0.3).toFixed(1);
+      const slot = [...p.slots.keys()].sort((a, b) => a - b)[0];
+      const pri = slot === undefined ? 'NONE' : slot === 8 ? 'OPER' : `BN${String(slot).padStart(2, '0')}`;
+      const value = `${slot === undefined ? p.value : p.slots.get(slot)}${p.unit ? ` ${p.unit}` : ''}`;
+      const [name, sub] = p.name.split(':');
+      if (sub) { this.say(name); this.say(`         :${sub}    (${p.desc}) (${value})    ${p.status}   ${pri}`); }
+      else this.say(`${name} (${p.desc})   ${value}    ${p.status}   ${pri}`);
+    }
+    this.say('End of report');
+    this.point();
+  }
+  private command() { this.menu('Value, resetTotal, Quit', { Q: () => this.point(), V: () => this.ask('Point name : ', (v) => {
+    const p = this.find(v)[0];
+    if (!p || v.includes('*')) { this.say('Point not found'); return this.command(); }
+    this.ask(`Current value = ${p.value} New: `, (x) => this.ask('BACnet Command Priority (8 - 16) : ', (s) => {
+      p.slots.set(Number(s) || 8, x);
+      this.say(`${p.name} commanded to ${x}`);
+      this.command();
+    }));
+  }) }); }
+  private operation() { this.menu('Enable, Disable, Status, Release, Quit', { Q: () => this.point(), R: () => this.ask('Point name : ', (v) => {
+    const p = this.find(v)[0];
+    if (!p) { this.say('Point not found'); return this.operation(); }
+    this.ask('BACnet Command Priority (8 - 16) : ', (s) => { p.slots.delete(Number(s)); this.say(`Point ${p.name} released`); this.operation(); });
+  }) }); }
+
+  input(text: string) {
+    this.received += text;
+    for (const c of text) {
+      if (c === '\n' || c === '\0') continue;
+      if (c === '#') { this.out(c); this.top(); continue; }
+      const s = this.state;
+      if ('menu' in s) {
+        if (c === '\r') { this.again(); continue; }
+        this.out(c);
+        const f = s.keys[c.toUpperCase()];
+        if (f) f(); else this.again();
+      } else if (c === '\r') s.then(this.typed.trim());
+      else if (c === '\b' || c === '\x7f') { if (this.typed) { this.typed = this.typed.slice(0, -1); this.out('\b \b'); } }
+      else { this.typed += c; if (!s.hide) this.out(c); }
+    }
+  }
+}
+
+if (process.argv[1]?.endsWith('fakepanel.ts')) {
+  const [where, baud, appSide] = process.argv.slice(2);
+  const note = (p: FakePanel) => () => { if (process.env.STATE) fs.writeFileSync(process.env.STATE, JSON.stringify(p.points.map((x) => [x.name, [...x.slots]]))); };
+  if (/^\d+$/.test(where)) {
+    net.createServer((c) => {
+      c.on('error', () => {});
+      c.write(Buffer.from([255, 251, 1, 255, 251, 3]));
+      const p = new FakePanel((s) => c.write(s, 'latin1'));
+      c.on('data', (d) => { p.input(strip(d)); note(p)(); });
+    }).listen(Number(where), '127.0.0.1', () => console.log('ready'));
+  } else {
+    const fd = fs.openSync(where, fs.constants.O_RDWR | fs.constants.O_NOCTTY);
+    // Apps can set a speed in a way that stty reports as 0, so this asks the system itself.
+    const ask = "import fcntl,os,struct,sys; f=os.open(sys.argv[1],os.O_RDWR|os.O_NOCTTY); print(struct.unpack('=4IB19s2I',fcntl.ioctl(f,0x802C542A,bytes(44)))[7])";
+    const right = () => execFileSync('python3', ['-c', ask, appSide]).toString().trim() === baud;
+    const p = new FakePanel((s) => { const b = Buffer.from(s, 'latin1'); fs.writeSync(fd, right() ? b : b.map((x) => (x * 37 + 129) | 128)); }, true);
+    const buf = Buffer.alloc(1000);
+    const read = () => fs.read(fd, buf, 0, 1000, null, (e, n) => {
+      if (e) return process.exit();
+      if (right()) p.input(buf.toString('latin1', 0, n)); else fs.writeSync(fd, Buffer.from([0xf8, 0x80, 0xff, 0x9c, 0xe0, 0x00]));
+      note(p)();
+      read();
+    });
+    read();
+    console.log('ready');
+  }
+}
+
+function strip(d: Buffer): string {
+  const out: number[] = [];
+  for (let i = 0; i < d.length; i++) {
+    if (d[i] !== 255) out.push(d[i]);
+    else if (d[i + 1] === 250) { while (i < d.length && d[i] !== 240) i++; } else i += 2;
+  }
+  return Buffer.from(out).toString('latin1');
+}

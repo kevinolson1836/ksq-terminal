@@ -22,6 +22,7 @@ const ICONS: Record<string, string> = {
   shell: 'M2.5 4.5L6 8l-3.5 3.5M8 12h5.5',
   ssh: 'M2 3h12v4H2zM2 9h12v4H2zM4.5 5h.01M4.5 11h.01',
   serial: 'M2 5h12l-1.6 6H3.600zM5 7.400h.01M8 7.400h.01M11 7.400h.01M6.500 9h.01M9.500 9h.01',
+  telnet: 'M2 4h12v8H2zM4.5 7h.01M7 7h.01M9.5 7h.01M5 14h6M8 12v2',
   edit: 'M3 13l.6-2.800L10.800 3 13 5.200 5.800 12.400z',
   chevron: 'M6 4l4 4-4 4',
 };

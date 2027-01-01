@@ -3,6 +3,7 @@ import type { Host } from './config';
 /**
  * Reads one line into a host:  name  user@address:port  #group
  * or for serial:               name  COM4  9600  8N1  #group
+ * or for telnet:               name  telnet 10.0.0.5  #group
  * Only the address or port is needed.
  */
 export function parseQuick(text: string): Partial<Host> | null {
@@ -17,6 +18,17 @@ export function parseQuick(text: string): Partial<Host> | null {
   // `ssh user@host` pasted from somewhere else
   if (words[0]?.toLowerCase() === 'ssh' && words.length > 1) words.shift();
   if (!words.length) return null;
+
+  const telnet = words.findIndex((w) => /^telnet(:\/\/|$)/i.test(w));
+  if (telnet >= 0 && (/:\/\//.test(words[telnet]) || telnet < words.length - 1)) {
+    const word = words[telnet].replace(/^telnet(:\/\/)?/i, '').replace(/\/$/, '');
+    const rest = [...(word ? [word] : []), ...words.slice(telnet + 1)];
+    // `telnet 10.0.0.5 2001` is how the command itself takes a port
+    const port = rest.length > 1 && /^\d{1,5}$/.test(rest[1]) ? rest[1] : '';
+    const to = parseQuick(port ? `${rest[0]}:${port}` : rest[0]);
+    if (!to?.host) return null;
+    return { type: 'telnet', name: words.slice(0, telnet).join(' ') || to.host, group, host: to.host, ...(to.port && { port: to.port }) };
+  }
 
   const serial = words.findIndex((w) => /^(com\d+|\/dev\/\S+)$/i.test(w));
   if (serial >= 0) {

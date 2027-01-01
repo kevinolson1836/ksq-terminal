@@ -232,6 +232,7 @@ pub struct Logger {
     out: Out,
     path: Option<PathBuf>,
     ended: bool,
+    keep_passwords: bool,
 }
 
 pub fn safe_name(name: &str) -> String {
@@ -261,6 +262,7 @@ impl Logger {
             out,
             path,
             ended: false,
+            keep_passwords: false,
         }
     }
 
@@ -291,6 +293,11 @@ impl Logger {
             }
         }
         Err(io::Error::other("too many logs with the same name"))
+    }
+
+    /// Writes what is typed at password prompts too, instead of hiding it.
+    pub fn keep_passwords(&mut self, keep: bool) {
+        self.keep_passwords = keep;
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -337,7 +344,7 @@ impl Logger {
         // Output can't change while this runs, so one look at the end of the line is enough.
         let tail = self.screen.line.len().saturating_sub(160);
         let prompt = secret_prompt(&self.screen.line[tail..].iter().collect::<String>());
-        let hide = no_echo || prompt;
+        let hide = !self.keep_passwords && (no_echo || prompt);
         for c in data.chars() {
             if self.typed.escape(c) || self.screen.alt {
                 continue;

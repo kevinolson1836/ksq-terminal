@@ -8,9 +8,13 @@ export interface Port { name: string; label: string }
 export type Target =
   | { type: 'local'; shell: string }
   | { type: 'ssh'; host: string; user?: string; port?: number; key?: string; jump?: string; legacy?: boolean }
-  | { type: 'serial'; port: string; baud: number; framing?: string; flow?: string; enter?: string; echo?: boolean };
+  | { type: 'serial'; port: string; baud: number; framing?: string; flow?: string; enter?: string; echo?: boolean }
+  | { type: 'telnet'; host: string; port?: number; enter?: string; echo?: boolean };
 
-export interface OpenRequest { name: string; target: Target; cols: number; rows: number; log: boolean; logDir: string }
+/** Devices, as opposed to shells: these can be field panels. */
+export const isDevice = (t: Target) => t.type === 'serial' || t.type === 'telnet';
+
+export interface OpenRequest { name: string; target: Target; cols: number; rows: number; log: boolean; logDir: string; logPasswords: boolean }
 export interface Opened { id: number; log: string | null; logError: string | null }
 
 export function openSession(req: OpenRequest, data: (b: Uint8Array) => void, ended: (message: string) => void): Promise<Opened> {

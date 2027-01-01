@@ -2,11 +2,13 @@ import '@fontsource/jetbrains-mono/latin-400.css';
 import '@fontsource/jetbrains-mono/latin-700.css';
 import '@xterm/xterm/css/xterm.css';
 import './styles.css';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke, type Port, type State, type Target } from './backend';
 import { ACTIONS, address, applyShared, newId, readHosts, readSettings, type Action, type Host, type Settings } from './config';
 import { dialog, h, icon, logo, toast } from './dom';
 import { hostDialog } from './hostdialog';
 import { actionFor, combo, showKey } from './keys';
+import { leaveDialog, Tools } from './paneltools';
 import { parseQuick } from './quickadd';
 import { Session, type Hooks } from './session';
 import { settingsDialog } from './settingsdialog';
@@ -29,6 +31,7 @@ const filter = h('input', { class: 'filter', type: 'text', placeholder: 'Filter 
 const list = h('div', { class: 'hosts' });
 const tabbar = h('div', { class: 'tabs', role: 'tablist' });
 const panes = h('div', { class: 'panes' });
+const toolbox = h('aside', { class: 'tools', hidden: true, 'aria-label': 'Panel tools' });
 const statusbar = h('footer', { class: 'status' });
 const findbar = h('div', { class: 'findbar', hidden: true });
 const app = document.querySelector('#app') as HTMLElement;
@@ -40,7 +43,7 @@ app.append(
     h('div', { class: 'side-bottom' },
       h('button', { class: 'row', onclick: () => run('local') }, icon('shell'), h('span', { class: 'name' }, 'Local terminal'), h('kbd', { 'data-key': 'local' })),
       h('button', { class: 'row', onclick: () => run('settings') }, icon('gear'), h('span', { class: 'name' }, 'Settings'), h('kbd', { 'data-key': 'settings' })))),
-  h('main', {}, tabbar, findbar, panes, statusbar),
+  h('main', {}, tabbar, findbar, h('div', { class: 'work' }, panes, toolbox), statusbar),
 );
 
 const saveHosts = () => invoke('save_hosts', { value: hosts }).catch((e) => toast(String(e), { bad: true }));
@@ -54,6 +57,7 @@ function applyLook() {
   r.setProperty('--accent', t.accent);
   r.setProperty('--red', t.colors.red!);
   r.setProperty('--green', t.colors.green!);
+  r.setProperty('--yellow', t.colors.yellow!);
   document.documentElement.classList.toggle('light', parseInt(t.colors.background!.slice(1, 3), 16) > 128);
   app.classList.toggle('side-right', settings.sidebar === 'right');
   for (const k of document.querySelectorAll<HTMLElement>('[data-key]')) k.textContent = showKey(settings.keys[k.dataset.key as Action]);
@@ -73,8 +77,10 @@ const hooks: Hooks = {
   settings: () => settings,
   platform: state.platform,
   key: (e) => !handleKey(e),
-  changed: () => { drawTabs(); drawStatus(); },
+  changed: () => { drawTabs(); drawStatus(); drawTools(); },
   finished: (s) => closeTab(s),
+  leaving: (s, go) => leaveDialog(s, 'Log off anyway', go, () => active?.term.focus()),
+  unreadable: (s) => toast(`${s.name} is sending unreadable text, so the speed may be wrong`, { bad: true, action: 'Find the speed', run: () => void findSpeed(s) }),
 };
 
 function open(name: string, target: Target) {
@@ -92,6 +98,8 @@ function openHost(x: Partial<Host>) {
   const name = x.name || x.host || x.device || 'Session';
   if (x.type === 'serial') {
     open(name, { type: 'serial', port: x.device!, baud: x.baud || settings.baud, framing: x.framing, flow: x.flow, enter: x.enter || settings.enter, echo: x.echo });
+  } else if (x.type === 'telnet') {
+    open(name, { type: 'telnet', host: x.host!, port: x.port, enter: x.enter, echo: x.echo });
   } else {
     open(name, { type: 'ssh', host: x.host!, user: x.user, port: x.port, key: x.key, jump: x.jump, legacy: x.legacy });
   }
@@ -104,7 +112,36 @@ function activate(s: Session | undefined) {
   for (const t of tabs) t.show(t === s);
   drawTabs();
   drawStatus();
+  drawTools();
   drawEmpty();
+}
+
+const tools = new WeakMap<Session, Tools>();
+function drawTools() {
+  const s = active;
+  const on = !!s?.panel && s.tools;
+  const was = toolbox.hidden;
+  toolbox.hidden = !on;
+  if (on) {
+    let t = tools.get(s);
+    if (!t) tools.set(s, (t = new Tools(s)));
+    if (toolbox.firstChild !== t.el) toolbox.replaceChildren(t.el);
+    t.update();
+  }
+  if (was !== toolbox.hidden) s?.resize();
+}
+
+async function findSpeed(s: Session) {
+  if (s.target.type !== 'serial') return toast('This works in a serial session');
+  if (s.status !== 'open' || s.finding) return;
+  const before = s.target.baud;
+  const port = s.target.port;
+  const found = await s.findSpeed();
+  s.term.focus();
+  if (!found) return toast('Nothing readable came back at any common speed. Check the cable and that the device has power.', { bad: true });
+  const saved = hosts.find((x) => x.type === 'serial' && x.name === s.name && x.device === port && (x.baud || settings.baud) !== found);
+  if (saved) toast(`${s.name} runs at ${found}`, { action: 'Save to this host', run: () => { hosts = hosts.map((x) => (x.id === saved.id ? { ...x, baud: found } : x)); void saveHosts(); drawHosts(); } });
+  else toast(found === before ? `${found} is right` : `Speed found: ${found}`);
 }
 
 function closeTab(s: Session) {
@@ -119,6 +156,7 @@ function closeTab(s: Session) {
 let closing: { s: Session; at: number } | undefined;
 /** A live remote session needs a second press, since Ctrl+W is also "delete word" in most shells. */
 function askClose(s: Session) {
+  if (s.panel?.overrides.length) return leaveDialog(s, s.status === 'open' ? 'Disconnect anyway' : 'Close anyway', () => closeTab(s), () => active?.term.focus());
   const sure = s.status !== 'open' || s.target.type === 'local' || (closing?.s === s && Date.now() - closing.at < 3000);
   if (sure) return closeTab(s);
   closing = { s, at: Date.now() };
@@ -230,12 +268,15 @@ function drawStatus() {
   statusbar.hidden = !s;
   if (!s) return;
   const t = s.target;
-  const where = t.type === 'ssh' ? `${t.user ? `${t.user}@` : ''}${t.host}${t.port ? `:${t.port}` : ''}` : t.type === 'serial' ? t.port : 'This computer';
-  const words = { opening: 'Connecting', open: t.type === 'ssh' ? 'SSH' : 'Connected', ended: s.message || 'Ended' };
+  const where = t.type === 'ssh' ? `${t.user ? `${t.user}@` : ''}${t.host}${t.port ? `:${t.port}` : ''}` : t.type === 'telnet' ? `${t.host}:${t.port ?? 23}` : t.type === 'serial' ? t.port : 'This computer';
+  const words = { opening: 'Connecting', open: s.finding ? 'Finding the speed' : t.type === 'ssh' ? 'SSH' : t.type === 'telnet' ? 'Telnet' : 'Connected', ended: s.message || 'Ended' };
   statusbar.replaceChildren(
     h('span', { class: `state ${s.status}` }, words[s.status]),
     h('span', { class: 'where' }, where),
     h('span', { class: 'gap' }),
+    s.panel && h('button', { class: `log${s.panel.overrides.length ? ' over' : s.panel.found ? ' on' : ''}`, 'aria-pressed': String(s.tools), title: `Overrides, live watch and checkout (${showKey(settings.keys.panel)})`, onclick: () => run('panel') },
+      s.panel.overrides.length ? `${s.panel.overrides.length} overridden` : 'Panel tools') || '',
+    t.type === 'serial' && h('button', { class: 'log', disabled: s.finding, title: `Tries each common speed (${showKey(settings.keys.findSpeed)})`, onclick: () => run('findSpeed') }, 'Find speed') || '',
     t.type === 'serial' && h('label', {}, 'Speed ', h('select', { 'aria-label': 'Speed', onchange: (e: Event) => { void s.setBaud(Number((e.target as HTMLSelectElement).value)); s.term.focus(); } },
       ...[...new Set([...BAUDS, t.baud])].sort((a, b) => a - b).map((b) => h('option', { value: String(b), selected: b === t.baud }, String(b))))) || '',
     s.log ? h('button', { class: `log${s.logging ? ' on' : ''}`, title: s.log, onclick: () => run('openLog') }, s.logging ? 'Logging' : 'Open log') : h('span', { class: 'log' }, 'Not logging'),
@@ -335,6 +376,8 @@ const actions: Record<Action, () => void> = {
   clear: () => active?.clear(),
   sendCtrlL: () => active?.type('\x0c'),
   openLog: () => { if (active?.log) showPath(active.log); else toast("This session isn't being logged"); },
+  panel: () => { if (!active?.panel) return toast('The panel tools work in serial and telnet sessions'); active.tools = !active.tools; drawTools(); drawStatus(); if (!active.tools) active.term.focus(); },
+  findSpeed: () => { if (active) void findSpeed(active); },
   sidebar: () => { app.classList.toggle('no-side'); active?.resize(); },
   bigger: () => size(settings.fontSize + 1),
   smaller: () => size(settings.fontSize - 1),
@@ -366,6 +409,22 @@ window.addEventListener('keydown', handleKey, true);
 window.addEventListener('contextmenu', (e) => { if (!(e.target as HTMLElement).closest('input, textarea')) e.preventDefault(); });
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => e.preventDefault());
+
+/** Closing the window also disconnects, so it gets the same reminder, one panel at a time. */
+const agreed = new WeakSet<Session>();
+void getCurrentWindow().onCloseRequested((e) => {
+  const s = tabs.find((t) => t.panel?.overrides.length && !agreed.has(t));
+  tabs.forEach((t) => t.savePanel());
+  if (!s) return;
+  e.preventDefault();
+  if (document.querySelector('dialog[open]')) return;
+  activate(s);
+  leaveDialog(s, 'Quit anyway', () => {
+    agreed.add(s);
+    if (tabs.some((t) => t.panel?.overrides.length && !agreed.has(t))) toast('Another panel has points overridden too. Close the window again to see it.');
+    else void getCurrentWindow().destroy();
+  }, () => active?.term.focus());
+});
 
 // ---------------------------------------------------------------- start
 

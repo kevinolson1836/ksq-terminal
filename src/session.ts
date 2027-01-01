@@ -3,10 +3,11 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
-import { invoke, openSession, Sender, type Target } from './backend';
+import { invoke, isDevice, openSession, Sender, type Target } from './backend';
 import type { Settings } from './config';
 import { h, toast } from './dom';
 import { compile, Highlighter } from './highlight';
+import { Panel, readable, SPEEDS, type Check, type Override } from './panel';
 import { theme } from './themes';
 
 export type Status = 'opening' | 'open' | 'ended';
@@ -18,6 +19,9 @@ export interface Hooks {
   key(e: KeyboardEvent): boolean;
   changed(s: Session): void;
   finished(s: Session): void;
+  /** Logging off a panel, or losing it, with points still overridden. */
+  leaving(s: Session, go: () => void): void;
+  unreadable(s: Session): void;
 }
 
 export class Session {
@@ -30,6 +34,16 @@ export class Session {
   logging = false;
   title = '';
   unread = false;
+  /** Field panel tools, for serial and telnet. */
+  readonly panel?: Panel;
+  tools = false;
+  finding = false;
+  private probe?: Uint8Array[];
+  private hidden = false;
+  private held: Uint8Array[] = [];
+  private queued = '';
+  private sample: Uint8Array | undefined = new Uint8Array();
+  private saving = 0;
   private id = 0;
   private run = 0;
   private sender?: Sender;
@@ -56,6 +70,7 @@ export class Session {
     this.term.loadAddon(this.search);
     this.term.loadAddon(new WebLinksAddon((_e, uri) => void invoke('open_link', { url: uri }).catch((e) => toast(String(e), { bad: true }))));
     this.marks = new Highlighter(this.term);
+    if (isDevice(target)) this.panel = this.makePanel();
     this.applyRules(s);
     this.term.attachCustomKeyEventHandler((e) => e.type !== 'keydown' || hooks.key(e));
     this.term.onData((d) => this.type(d));
@@ -90,6 +105,9 @@ export class Session {
     const run = ++this.run;
     const old = this.id;
     this.id = 0;
+    this.hidden = false;
+    this.queued = '';
+    this.sample = new Uint8Array();
     if (old) void invoke('close_session', { id: old });
     this.set('opening', '');
     if (this.target.type !== 'local') this.say(`Connecting to ${this.name}…`);
@@ -112,11 +130,14 @@ export class Session {
     };
     try {
       const r = await openSession(
-        { name: this.name, target: this.target, cols: this.term.cols, rows: this.term.rows, log: s.log, logDir: s.logDir },
+        { name: this.name, target: this.target, cols: this.term.cols, rows: this.term.rows, log: s.log, logDir: s.logDir, logPasswords: s.logPasswords },
         (b) => {
           if (!mine()) return;
           this.seen += b.length;
-          if (this.id) show(b); else early.push(b);
+          if (this.probe) { this.probe.push(b); this.ack(b.length); return; }
+          this.panel?.feed(String.fromCharCode(...b));
+          this.judge(b);
+          if (this.hidden) { this.held.push(b); this.ack(b.length); } else if (this.id) show(b); else early.push(b);
           if (!this.unread && !this.visible) { this.unread = true; this.hooks.changed(this); }
         },
         end,
@@ -141,6 +162,9 @@ export class Session {
     const clean = this.target.type === 'local' && message === 'Session finished';
     this.logging = false;
     this.set('ended', message);
+    this.panel?.stop();
+    const left = this.panel?.overrides.length ?? 0;
+    if (left) toast(`${this.name} disconnected with ${left} point${left > 1 ? 's' : ''} still overridden`, { bad: true });
     if (clean) this.hooks.finished(this);
     else this.say(`${message}. Press Enter to ${this.target.type === 'local' ? 'start again' : 'reconnect'}.`);
   }
@@ -157,8 +181,131 @@ export class Session {
   }
 
   type(data: string) {
-    if (this.status === 'open') this.sender?.send(data);
+    if (this.status === 'open') {
+      const p = this.panel;
+      if (this.finding) return;
+      // Replies that the terminal sends by itself aren't typing.
+      if (p && !/^\x1b[[\]P].*[Rcn\\]$/s.test(data)) {
+        p.typed();
+        if (p.busy === 'hidden') { this.queued += data; return; }
+        if (p.busy) p.stop();
+        // "Bye" acts on the key itself, so this is the last moment to say something.
+        if (/^b$/i.test(data) && p.atTop && p.overrides.length) return this.hooks.leaving(this, () => this.sender?.send(data));
+      }
+      this.sender?.send(data);
+    }
     else if (this.status === 'ended' && data === '\r') void this.connect();
+  }
+
+  private ack(bytes: number) { if (this.id) void invoke('ack_session', { id: this.id, bytes }); }
+
+  // ---------------------------------------------------------------- field panels
+
+  private makePanel(): Panel {
+    const key = this.key;
+    const panel = new Panel({
+      send: (text) => this.sender?.send(text),
+      hide: async (on) => {
+        this.hidden = on;
+        this.held = [];
+        await invoke('quiet_session', { id: this.id, on }).catch(() => {});
+        if (!on && this.queued) {
+          const keys = this.queued;
+          this.queued = '';
+          setTimeout(() => this.type(keys));
+        }
+      },
+      reveal: () => this.held.forEach((b) => this.term.write(b)),
+      open: () => this.status === 'open' && !this.finding,
+      enter: () => this.hooks.settings().panelEnter,
+      changed: () => {
+        this.hooks.changed(this);
+        clearTimeout(this.saving);
+        this.saving = window.setTimeout(() => this.savePanel(), 300);
+      },
+    });
+    try {
+      const old = JSON.parse(localStorage.getItem(key) ?? '{}') as { overrides?: Override[]; watch?: string[]; every?: number; checks?: Check[] };
+      panel.overrides = old.overrides ?? [];
+      panel.watched = (old.watch ?? []).map((point) => ({ point, rows: [] }));
+      panel.every = old.every ?? 10;
+      panel.checks = old.checks ?? [];
+    } catch { /* starts empty */ }
+    return panel;
+  }
+
+  private get key() {
+    const t = this.target;
+    return `panel:${t.type === 'serial' ? `${this.name}|${t.port}` : t.type === 'telnet' ? `${t.host}:${t.port ?? 23}` : ''}`;
+  }
+
+  savePanel() {
+    const p = this.panel;
+    if (!p) return;
+    // One serial adapter goes from panel to panel, so without a saved name the overrides could belong to another one.
+    const named = this.target.type === 'telnet' || (this.target.type === 'serial' && this.name !== this.target.port);
+    const empty = !p.watched.length && !p.checks.length && !(named && p.overrides.length);
+    try {
+      if (empty) localStorage.removeItem(this.key);
+      else localStorage.setItem(this.key, JSON.stringify({ overrides: named ? p.overrides : [], watch: p.watched.map((w) => w.point), every: p.every, checks: p.checks }));
+    } catch { /* storage is full or off */ }
+  }
+
+  /** Looks at the first output after connecting, since a wrong speed gives garbage. */
+  private judge(b: Uint8Array) {
+    if (this.target.type !== 'serial' || !this.sample) return;
+    this.sample = new Uint8Array([...this.sample, ...b.subarray(0, 200)]);
+    if (this.sample.length < 24) return;
+    const bad = readable(this.sample) < 0.5;
+    this.sample = undefined;
+    if (bad) this.hooks.unreadable(this);
+  }
+
+  /** Presses Enter at each speed and keeps the one that answers in readable text. */
+  async findSpeed(): Promise<number | undefined> {
+    const t = this.target;
+    if (t.type !== 'serial' || this.status !== 'open' || this.finding || this.panel?.busy) return;
+    const was = t.baud;
+    const id = this.id;
+    this.finding = true;
+    this.sample = undefined;
+    this.hooks.changed(this);
+    let best = { score: 0, baud: 0, bytes: [] as Uint8Array[] };
+    try {
+      await invoke('quiet_session', { id, on: true });
+      for (const baud of [was, ...SPEEDS.filter((b) => b !== was)]) {
+        if (this.status !== 'open' || this.id !== id) return;
+        this.probe = [];
+        try { await invoke('set_baud', { id, baud }); } catch { continue; }
+        this.target = { ...t, baud };
+        this.hooks.changed(this);
+        await pause(80);
+        this.probe = [];
+        this.sender?.send('\r');
+        // Slow speeds need longer for the same prompt.
+        await pause(baud < 9600 ? 1400 : 700);
+        const all = new Uint8Array(this.probe.flatMap((b) => [...b]));
+        const score = readable(all);
+        if (score > best.score) best = { score, baud, bytes: this.probe };
+        if (score > 0.97) break;
+      }
+      const found = best.score > 0.85 ? best.baud : undefined;
+      if (this.status === 'open') {
+        await invoke('set_baud', { id, baud: found ?? was });
+        this.target = { ...t, baud: found ?? was };
+      }
+      this.probe = undefined;
+      if (found) {
+        this.say(`Speed found: ${found}`);
+        for (const b of best.bytes) { this.panel?.feed(String.fromCharCode(...b)); this.term.write(b); }
+      }
+      return found;
+    } finally {
+      this.probe = undefined;
+      this.finding = false;
+      void invoke('quiet_session', { id, on: false }).catch(() => {});
+      this.hooks.changed(this);
+    }
   }
 
   get visible() { return this.el.classList.contains('shown'); }
@@ -200,7 +347,7 @@ export class Session {
 
   private applyRules(s: Settings) {
     const colors = theme(s.theme).colors as Record<string, string>;
-    this.marks.setRules(s.highlight ? compile(s.rules, (n) => colors[n] ?? n) : []);
+    this.marks.setRules(s.highlight ? compile(isDevice(this.target) ? [...s.panelRules, ...s.rules] : s.rules, (n) => colors[n] ?? n) : []);
   }
 
   async setBaud(baud: number) {
@@ -215,15 +362,20 @@ export class Session {
       }
     }
     this.target = { ...this.target, baud };
+    this.sample = new Uint8Array();
     this.hooks.changed(this);
   }
 
   close() {
     this.run++;
+    clearTimeout(this.saving);
+    this.savePanel();
+    this.panel?.close();
     if (this.id) void invoke('close_session', { id: this.id });
     this.term.dispose();
     this.el.remove();
   }
 }
 
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const fonts = (s: Settings) => `"${s.fontFamily.replace(/"/g, '')}", "JetBrains Mono", "Cascadia Mono", Menlo, monospace`;

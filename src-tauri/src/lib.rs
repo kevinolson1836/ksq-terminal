@@ -1,6 +1,7 @@
 mod logger;
 mod session;
 mod store;
+mod telnet;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -148,6 +149,13 @@ fn set_baud(app: State<App>, id: u32, baud: u32) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+fn quiet_session(app: State<App>, id: u32, on: bool) {
+    if let Some(s) = app.get(id) {
+        s.lock().unwrap().set_quiet(on);
+    }
+}
+
+#[tauri::command(async)]
 fn close_session(app: State<App>, id: u32) {
     let s = app.sessions.lock().unwrap().remove(&id);
     drop(s);
@@ -158,6 +166,19 @@ fn save_file(app: AppHandle, name: String, value: Value) -> Result<Option<PathBu
     let Some(p) = app.dialog().file().set_file_name(name).add_filter("JSON", &["json"]).blocking_save_file() else { return Ok(None) };
     let p = p.into_path().map_err(|e| e.to_string())?;
     store::save(&p, &value).map_err(|e| format!("Could not save: {e}"))?;
+    Ok(Some(p))
+}
+
+#[tauri::command(async)]
+fn save_csv(app: AppHandle, name: String, text: String) -> Result<Option<PathBuf>, String> {
+    let p = match std::env::var_os("KSQ_SAVE_TO") {
+        Some(dir) => PathBuf::from(dir).join(name), // for the tests, which can't use the system's dialog
+        None => {
+            let Some(p) = app.dialog().file().set_file_name(name).add_filter("CSV", &["csv"]).blocking_save_file() else { return Ok(None) };
+            p.into_path().map_err(|e| e.to_string())?
+        }
+    };
+    std::fs::write(&p, text).map_err(|e| format!("Could not save: {e}"))?;
     Ok(Some(p))
 }
 
@@ -219,7 +240,7 @@ pub fn run() {
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, save_hosts, serial_ports, open_session, write_session, ack_session,
-            resize_session, set_baud, close_session, save_file, open_file, pick_folder, fetch_settings,
+            resize_session, set_baud, quiet_session, close_session, save_file, save_csv, open_file, pick_folder, fetch_settings,
             show_path, open_link, clip_read, clip_write
         ])
         .build(tauri::generate_context!())

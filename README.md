@@ -1,6 +1,6 @@
 # K-Square Terminal
 
-A terminal for local shells, SSH hosts and serial devices, on Windows, macOS and Linux. The name is a placeholder.
+A terminal for local shells, SSH hosts, telnet and serial devices, with tools for Siemens PXC field panels, on Windows, macOS and Linux. The name is a placeholder.
 
 ## Install or update
 
@@ -24,14 +24,30 @@ Running it again updates the app and fetches the newest shared settings. Your ho
 |---|---|
 | Ctrl+L | Local terminal |
 | Ctrl+S | Serial: connects right away if one port is plugged in, at 115200 unless you change it |
-| Ctrl+N | Add a host by typing one line: `nas admin@10.0.0.5 #Home` or `boiler COM4 9600 #School` |
+| Ctrl+N | Add a host by typing one line: `nas admin@10.0.0.5 #Home` `boiler COM4 9600 #School` or `AHU panel telnet 10.0.0.9 #School` |
 | Ctrl+Shift+P | Find a host or command, or connect to an address without saving it |
 | Ctrl+W | Close the tab (twice for a live SSH or serial session) |
 | Ctrl+Left, Ctrl+Right | Change tab |
 | Ctrl+C, Ctrl+V | Copy a selection (or interrupt), paste |
+| Ctrl+Shift+E | Panel tools: overrides, live watch and checkout |
+| Ctrl+Shift+U | Find the serial speed |
 | Ctrl+Shift+L | Send a real Ctrl+L, which clears the screen in most shells |
 
 All of them can be changed in Settings.
+
+## Field panels
+
+These work the same over serial and telnet, with the menus of the APOGEE BACnet firmware (manual 125-3020).
+
+- **Overrides** lists each point that you command, until it is released. Logging off with `B`, closing the tab or quitting asks first, and can release them all. It knows only what was commanded in that tab.
+- **Watch** reads points every few seconds while the panel waits at its main menu or Point menu. This stays out of the terminal and the log, and typing goes first.
+- **Checkout** works down a list of points, records pass or fail with the live value, and saves a CSV.
+- **Find speed** presses Enter at each common speed until the answer is readable.
+- Status and priority codes are colored by their own rules, under Settings > Color rules > Field panels.
+
+Menu letters are read from the menu on screen. A question the app doesn't know is cancelled with `#`, never guessed at. If a panel needs Enter after each menu letter, switch that on under Settings > Sessions and logs.
+
+`node tests/fakepanel.ts 2323` starts a pretend panel to try it on, at `telnet 127.0.0.1:2323` with the password `panel`.
 
 ## Files
 
@@ -42,7 +58,7 @@ All of them can be changed in Settings.
 
 `settings.json` holds no addresses and can be public. `hosts.json` lists your networks, so keep it private. Neither holds passwords: SSH runs through the system's own `ssh`, with your keys and agent.
 
-Logs keep the output and what you type. Typing at a password prompt is left out. That works by recognizing the prompt, so an unusual one can slip through, and passwords typed inside a command are logged. Full-screen programs such as vim are not logged.
+Logs keep the output and what you type. In local and SSH sessions, typing at a password prompt is left out. That works by recognizing the prompt, so an unusual one can slip through, and passwords typed inside a command are logged. Full-screen programs such as vim are not logged. In serial and telnet sessions passwords are logged, unless you switch that off in Settings.
 
 ## Build
 
