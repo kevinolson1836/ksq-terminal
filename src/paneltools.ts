@@ -14,38 +14,19 @@ const fail = (e: unknown) => toast((e as Error).message ?? String(e), { bad: tru
 
 const detail = (o: Override) => h('div', { class: 'what' }, h('span', { class: 'point' }, o.point), h('small', {}, `${o.value} · ${o.slot ? `priority ${o.slot} · ` : ''}${clock(o.at)}`));
 
-/** Asks about points that are still overridden, before a disconnect. */
+const HOW = 'To release one, type P, O, R, then the point name and its priority. It leaves this list when the panel confirms it.';
+
+/** Reminds of points that are still overridden, before a disconnect. Releasing them is left to the person's own typing. */
 export function leaveDialog(s: Session, anyway: string, go: () => void, done: () => void) {
   const p = s.panel!;
-  const problem = h('p', { class: 'problem', role: 'alert' });
-  const list = h('div', { class: 'over-list' });
-  const title = h('h2');
   let leave = false;
-  const draw = () => {
-    title.textContent = `${points(p.overrides.length)} still overridden on ${s.name}`;
-    list.replaceChildren(...p.overrides.map((o) => h('div', { class: 'item' }, detail(o))));
-  };
-  draw();
-  const release = h('button', { class: 'primary', onclick: async () => {
-    release.disabled = true;
-    problem.textContent = '';
-    try {
-      for (const o of [...p.overrides]) { await p.release(o); draw(); }
-      leave = true;
-      d.close();
-    } catch (e) {
-      problem.textContent = (e as Error).message;
-      release.disabled = false;
-      draw();
-    }
-  } }, 'Release all');
-  const stay = h('button', { class: 'quiet', onclick: () => d.close() }, s.status === 'open' ? 'Stay connected' : 'Keep it open');
-  const d = dialog('sheet', 'Points still overridden', () => { done(); if (leave) go(); }, h('div', { class: 'sheet-in' }, title,
-    s.status === 'open' ? null : h('p', { class: 'note' }, 'This session isn’t connected. Reconnect to release them.'), list, problem,
-    h('div', { class: 'buttons' },
-      h('button', { class: 'danger', onclick: () => { leave = true; d.close(); } }, anyway), h('span', { class: 'gap' }),
-      stay,
-      s.status === 'open' ? release : null)));
+  const on = s.status === 'open';
+  const stay = h('button', { class: 'primary', onclick: () => d.close() }, on ? 'Stay connected' : 'Keep it open');
+  const d = dialog('sheet', 'Points still overridden', () => { done(); if (leave) go(); }, h('div', { class: 'sheet-in' },
+    h('h2', {}, `${points(p.overrides.length)} still overridden on ${s.name}`),
+    h('div', { class: 'over-list' }, ...p.overrides.map((o) => h('div', { class: 'item' }, detail(o)))),
+    h('p', { class: 'note' }, on ? HOW : 'This session isn’t connected. Reconnect to release them.'),
+    h('div', { class: 'buttons' }, h('button', { class: 'danger', onclick: () => { leave = true; d.close(); } }, anyway), h('span', { class: 'gap' }), stay)));
   stay.focus(); // so that a key meant for the terminal can't log off
 }
 
@@ -66,6 +47,9 @@ function spark(values: number[]): SVGSVGElement | null {
   return svg;
 }
 
+/** A reading this old, in ms, no longer counts for a check. */
+const RECENT = 60000;
+
 type Page = 'overrides' | 'watch' | 'checkout';
 
 export class Tools {
@@ -76,20 +60,15 @@ export class Tools {
   private overrides = h('div', { class: 'list' });
   private watchList = h('div', { class: 'list' });
   private watchNote = h('p', { class: 'hint' });
-  private start = h('button', { class: 'quiet', onclick: () => this.p.watch(!this.p.watching) });
-  private add = h('input', { type: 'text', placeholder: 'Point name, * for several', 'aria-label': 'Point to watch', spellcheck: false });
   private checkBox = h('div', { class: 'check-page' });
   private at = 0;
-  private reading = false;
+  private now = h('div', { class: 'reading' });
+  private clockTimer = 0;
 
   constructor(private s: Session) {
-    const every = h('select', { 'aria-label': 'Read every', onchange: (e: Event) => { this.p.every = Number((e.target as HTMLSelectElement).value); s.savePanel(); } },
-      ...[5, 10, 30, 60, 300].map((n) => h('option', { value: String(n), selected: n === this.p.every }, n < 60 ? `${n} seconds` : `${n / 60} min`)));
     this.pages = {
       overrides: this.overrides,
-      watch: h('div', { class: 'col' },
-        h('form', { class: 'line', onsubmit: (e: Event) => { e.preventDefault(); this.addWatch(); } }, this.add, h('button', { class: 'quiet', type: 'submit' }, 'Add')),
-        h('div', { class: 'line' }, this.start, h('label', { class: 'line' }, 'every', every)), this.watchNote, this.watchList),
+      watch: h('div', { class: 'col' }, this.watchNote, this.watchList),
       checkout: this.checkBox,
     };
     this.el.append(this.nav, ...Object.values(this.pages));
@@ -108,6 +87,7 @@ export class Tools {
     for (const [k, e] of Object.entries(this.pages)) e.hidden = k !== this.page;
     if (this.page === 'overrides') this.drawOverrides();
     if (this.page === 'watch') this.drawWatch();
+    if (this.page === 'checkout') this.drawReading();
   }
 
   private drawOverrides() {
@@ -116,42 +96,26 @@ export class Tools {
       this.overrides.replaceChildren(h('p', { class: 'hint' }, 'Points you command in this session are listed here until they are released.'));
       return;
     }
-    const off = this.s.status !== 'open' || !!p.busy;
-    this.overrides.replaceChildren(
+    this.overrides.replaceChildren(h('p', { class: 'hint' }, HOW),
       ...p.overrides.map((o) => h('div', { class: 'item' }, detail(o),
-        h('button', { class: 'quiet', disabled: off, onclick: () => p.release(o).catch(fail) }, 'Release'),
-        h('button', { class: 'icon-button', title: 'Take off this list without releasing', 'aria-label': `Take ${o.point} off the list`, onclick: () => p.forget(o) }, icon('close')))),
-      p.overrides.length > 1 ? h('button', { class: 'primary', disabled: off, onclick: async () => { try { for (const o of [...p.overrides]) await p.release(o); } catch (e) { fail(e); } } }, 'Release all') : '');
+        h('button', { class: 'quiet', title: 'Copies the point name, to paste at the panel’s prompt', onclick: () => void invoke('clip_write', { text: o.point }).then(() => toast('Point name copied'), fail) }, 'Copy name'),
+        h('button', { class: 'icon-button', title: 'Take off this list without releasing', 'aria-label': `Take ${o.point} off the list`, onclick: () => p.forget(o) }, icon('close')))));
   }
 
   // ---------------------------------------------------------------- watch
 
-  private addWatch() {
-    const point = this.add.value.trim();
-    if (!point || this.p.watched.some((w) => w.point === point)) return;
-    this.p.watched = [...this.p.watched, { point, rows: [] }];
-    this.add.value = '';
-    this.p.watch(true);
-  }
-
   private drawWatch() {
     const p = this.p;
-    this.start.textContent = p.watching ? 'Stop' : 'Start';
-    this.start.disabled = !p.watched.length;
-    this.watchNote.textContent = p.note || (!p.watched.length ? 'Add a point to see its value here. It is read while the panel waits at its main menu or Point menu, and stays out of the terminal and the log.' : '');
-    this.watchNote.hidden = !this.watchNote.textContent;
-    this.watchList.replaceChildren(...p.watched.flatMap((w, i) => {
-      const remove = () => h('button', { class: 'icon-button', 'aria-label': `Stop watching ${w.point}`, title: 'Remove', onclick: () => { p.watched = p.watched.filter((x) => x !== w); if (!p.watched.length) p.watch(false); this.update(); this.s.savePanel(); } }, icon('close'));
-      if (!w.rows.length) return [h('div', { class: 'item' }, h('div', { class: 'what' }, h('span', { class: 'point' }, w.point), h('small', { class: w.error ? 'problem' : '' }, w.error ?? (p.watching ? 'Waiting' : 'Not read yet'))), remove())];
-      return w.rows.map((r, n) => {
-        const fresh = Date.now() - r.changed < 1500;
-        return h('div', { class: 'item', 'data-watch': String(i) },
-          h('div', { class: 'what' }, h('span', { class: 'point', title: r.description }, r.point),
-            h('span', { class: `value${fresh ? ' fresh' : ''}` }, r.value),
-            h('small', {}, h('span', { class: statusColor(r.status) }, statusWords(r.status)), r.priority === 'NONE' ? '' : ` · ${r.priority}`)),
-          spark(r.history), n === 0 ? remove() : h('span', { class: 'icon-button' }));
-      });
-    }));
+    this.watchNote.textContent = p.live ? 'Live from the point monitor'
+      : p.watched.length ? `${p.monitoring ? 'No new readings' : 'The monitor stopped'}. Last values from ${clock(p.passAt)}.${p.monitoring ? '' : ' P, M, S starts it again.'}`
+        : 'Type P, M, S to start the panel’s own point monitor, and its values show here with trends. P, M, A adds a point to it. Nothing here types to the panel.';
+    this.watchNote.classList.toggle('live', p.live);
+    this.watchList.classList.toggle('old', !p.live);
+    this.watchList.replaceChildren(...p.watched.map((r) => h('div', { class: 'item' },
+      h('div', { class: 'what' }, h('span', { class: 'point', title: r.description }, r.point),
+        h('span', { class: `value${p.live && r.changed === p.passAt ? ' fresh' : ''}` }, r.value),
+        h('small', {}, h('span', { class: statusColor(r.status) }, statusWords(r.status)), r.priority === 'NONE' ? '' : ` · ${r.priority}`)),
+      spark(r.history))));
   }
 
   // ---------------------------------------------------------------- checkout
@@ -172,41 +136,37 @@ export class Tools {
       h('span', { class: `mark ${x.result}`, 'aria-label': x.result || 'Not checked' }, x.result === 'pass' ? '✓' : x.result === 'fail' ? '✗' : ''), h('span', { class: 'point' }, x.point), h('small', {}, x.value))));
     this.checkBox.replaceChildren(
       h('div', { class: 'now' }, h('span', { class: 'point' }, c.point), h('small', {}, c.description),
-        h('div', { class: 'line' }, h('span', { class: 'value' }, c.value || '–'), h('small', { class: statusColor(c.status) }, statusWords(c.status)), h('small', {}, c.priority && c.priority !== 'NONE' ? c.priority : ''), h('span', { class: 'gap' }),
-          h('button', { class: 'quiet', disabled: this.reading, onclick: () => void this.readNow(c, true) }, 'Read')),
+        this.now,
         note,
-        h('div', { class: 'line' }, h('button', { class: 'quiet pass', disabled: this.reading, onclick: () => void this.mark(c, 'pass') }, 'Pass'), h('button', { class: 'quiet fail', disabled: this.reading, onclick: () => void this.mark(c, 'fail') }, 'Fail'))),
+        h('div', { class: 'line' }, h('button', { class: 'quiet pass', onclick: () => this.mark(c, 'pass') }, 'Pass'), h('button', { class: 'quiet fail', onclick: () => this.mark(c, 'fail') }, 'Fail'))),
       h('p', { class: 'hint' }, `${done} of ${list.length} checked${bad ? `, ${bad} failed` : ''}`), rows,
       h('div', { class: 'line' }, h('button', { class: 'quiet', onclick: () => void this.save() }, 'Save CSV'), h('button', { class: 'quiet', onclick: () => this.load() }, 'Add points'), h('span', { class: 'gap' }),
         h('button', { class: 'danger', onclick: () => { const before = p.checks; p.checks = []; this.changed(); toast('Checkout cleared', { action: 'Undo', run: () => { p.checks = before; this.changed(); } }); } }, 'Clear')));
+    this.drawReading();
     rows.children[this.at]?.scrollIntoView({ block: 'nearest' });
   }
 
   private changed() { this.s.savePanel(); this.drawChecks(); this.update(); }
 
-  private async readNow(c: Check, say: boolean): Promise<boolean> {
-    this.reading = true;
-    this.drawChecks();
-    try {
-      const r = (await this.p.read(c.point)).find((x) => x.point.toLowerCase() === c.point.toLowerCase());
-      if (!r) throw new Error(`The panel has no point named ${c.point}`);
-      Object.assign(c, { value: r.value, status: r.status, priority: r.priority, description: c.description || r.description });
-      return true;
-    } catch (e) {
-      if (say) fail(e);
-      return false;
-    } finally {
-      this.reading = false;
-      this.changed();
-    }
+  /** The newest value that the panel has printed for the point being checked. */
+  private drawReading() {
+    clearTimeout(this.clockTimer);
+    const c = this.p.checks[this.at];
+    if (!c) return;
+    const r = this.p.reading(c.point);
+    const age = r ? Math.round((Date.now() - r.at) / 1000) : 0;
+    this.now.replaceChildren(h('div', { class: 'line' }, h('span', { class: `value${r && age * 1000 > RECENT ? ' old' : ''}` }, r?.value ?? '–'),
+      r ? h('small', { class: statusColor(r.status) }, statusWords(r.status)) : null, r && r.priority !== 'NONE' ? h('small', {}, r.priority) : null),
+    h('small', {}, r ? `Read ${age < 2 ? 'just now' : age < 90 ? `${age} seconds ago` : `at ${clock(r.at)}`}` : 'Not read yet. Log this point, or have it in the point monitor.'));
+    if (r && this.el.isConnected && this.page === 'checkout') this.clockTimer = window.setTimeout(() => this.drawReading(), 1000);
   }
 
-  /** Reads the value once more, so that the record shows what it was when it was checked. */
-  private async mark(c: Check, result: 'pass' | 'fail') {
-    if (!(await this.readNow(c, false))) {
-      Object.assign(c, { value: '', status: '', priority: '' });
-      toast(`Marked ${c.point} without a value, since it couldn't be read`);
-    }
+  /** Records the value only if the panel printed it recently, so that it's what was true at the check. */
+  private mark(c: Check, result: 'pass' | 'fail') {
+    const r = this.p.reading(c.point);
+    const fresh = r && Date.now() - r.at <= RECENT;
+    Object.assign(c, fresh ? { value: r.value, status: r.status, priority: r.priority, description: c.description || r.description } : { value: '', status: '', priority: '' });
+    if (!fresh) toast(`Marked without a value, since ${c.point} wasn't read in the last minute`);
     c.result = result;
     c.at = Date.now();
     const next = this.p.checks.findIndex((x, i) => i > this.at && !x.result);
@@ -224,18 +184,12 @@ export class Tools {
 
   private load() {
     const text = h('textarea', { class: 'mono', rows: 9, spellcheck: false, placeholder: 'BLD990.AHU01.SAT\nBLD990.AHU01.MAD', 'aria-label': 'Points, one on each line' });
-    const pattern = h('input', { type: 'text', placeholder: 'BLD990.AHU01*', spellcheck: false, 'aria-label': 'Name or wildcard' });
     const problem = h('p', { class: 'problem', role: 'alert' });
-    const read = h('button', { type: 'button', class: 'quiet', onclick: async () => {
-      read.disabled = true;
-      problem.textContent = '';
-      try {
-        const rows = await this.p.read(pattern.value.trim());
-        if (!rows.length) throw new Error('The panel listed no points for that');
-        text.value = [text.value.trim(), ...rows.map((r) => `${r.point}\t${r.description}`)].filter(Boolean).join('\n');
-      } catch (e) { problem.textContent = (e as Error).message; }
-      read.disabled = false;
-    } }, 'Read');
+    const listed = this.p.listed;
+    const use = h('button', { type: 'button', class: 'quiet', disabled: !listed.length, onclick: () => {
+      text.value = [text.value.trim(), ...listed.map((r) => `${r.point}\t${r.description}`)].filter(Boolean).join('\n');
+      use.disabled = true;
+    } }, listed.length ? `Use the last report (${points(listed.length)})` : 'Use the last report');
     const form = h('form', { onsubmit: (e: Event) => {
       e.preventDefault();
       const have = new Set(this.p.checks.map((c) => c.point));
@@ -245,11 +199,11 @@ export class Tools {
       d.close();
       this.changed();
     } }, h('h2', {}, 'Points to check'),
-      h('div', { class: 'field' }, h('span', {}, 'Read them from the panel'), h('div', { class: 'line' }, pattern, read), h('small', {}, 'A name or wildcard. Empty reads every point, which can take a while.')),
+      h('div', { class: 'field' }, use, h('small', {}, 'To list points, type P, L and a name or wildcard in the terminal first, like BLD990.AHU01*')),
       h('label', { class: 'field' }, h('span', {}, 'Or paste a list'), text, h('small', {}, 'One on each line, or name and description columns from a spreadsheet')),
       problem,
       h('div', { class: 'buttons' }, h('span', { class: 'gap' }), h('button', { type: 'button', class: 'quiet', onclick: () => d.close() }, 'Cancel'), h('button', { type: 'submit', class: 'primary' }, 'Add points')));
     const d = dialog('sheet', 'Points to check', () => {}, form);
-    pattern.focus();
+    (listed.length ? use : text).focus();
   }
 }

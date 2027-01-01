@@ -45,8 +45,23 @@ app.append(
     h('div', { class: 'side-bottom' },
       h('button', { class: 'row', onclick: () => run('local') }, icon('shell'), h('span', { class: 'name' }, 'Local terminal'), h('kbd', { 'data-key': 'local' })),
       h('button', { class: 'row', onclick: () => run('settings') }, icon('gear'), h('span', { class: 'name' }, 'Settings'), h('kbd', { 'data-key': 'settings' })))),
+  h('div', { class: 'grip', title: 'Drag to resize, double-click for the normal width', onmousedown: (e: MouseEvent) => gripSide(e), ondblclick: () => sideWidth(SIDE) }),
   h('main', {}, tabbar, findbar, h('div', { class: 'work' }, panes, toolbox), statusbar),
 );
+
+const SIDE = 248;
+const sideNow = () => (app.querySelector('.side') as HTMLElement).offsetWidth;
+/** The width is kept on this computer only, since it depends on the screen. */
+function sideWidth(px: number) {
+  const w = Math.round(Math.max(150, Math.min(px, innerWidth * 0.6)));
+  app.style.setProperty('--side-width', `${w}px`);
+  localStorage.setItem('side', String(w));
+}
+function gripSide(e: MouseEvent) {
+  const from = sideNow();
+  drag(e, (by) => sideWidth(from + (settings.sidebar === 'right' ? -by : by)));
+}
+sideWidth(Number(localStorage.getItem('side')) || SIDE);
 
 const saveHosts = () => invoke('save_hosts', { value: hosts }).catch((e) => toast(String(e), { bad: true }));
 const saveSettings = () => invoke('save_settings', { value: settings }).catch((e) => toast(String(e), { bad: true }));
@@ -79,7 +94,7 @@ const hooks: Hooks = {
   settings: () => settings,
   platform: state.platform,
   key: (e) => !handleKey(e),
-  changed: () => { drawTabs(); drawStatus(); drawTools(); },
+  changed: () => { drawTabs(); drawHeads(); drawStatus(); drawTools(); },
   finished: (s) => closeTab(s),
   leaving: (s, go) => leaveDialog(s, 'Log off anyway', go, () => active?.term.focus()),
   unreadable: (s) => toast(`${s.name} is sending unreadable text, so the speed may be wrong`, { bad: true, action: 'Find the speed', run: () => void findSpeed(s) }),
@@ -119,6 +134,7 @@ function openHost(x: Partial<Host>, beside = false) {
 
 function activate(s: Session | undefined) {
   active = s;
+  if (s) groups.get(s)!.last = s;
   if (closing && closing.s !== s) document.querySelector('.toast:not(:has(button))')?.remove();
   hideFind();
   layout();
@@ -132,7 +148,7 @@ function activate(s: Session | undefined) {
 // ---------------------------------------------------------------- side by side
 
 /** Terminals that show together. Most have only one. */
-interface Group { items: Session[]; sizes: number[] }
+interface Group { items: Session[]; sizes: number[]; last?: Session }
 const groups = new WeakMap<Session, Group>();
 const MOST = 4;
 
@@ -183,6 +199,7 @@ function layout() {
   panes.querySelectorAll('.divider').forEach((d) => d.remove());
   const dividers = many ? g.items.slice(1).map((_, i) => divider(g, i)) : [];
   panes.append(...dividers);
+  drawHeads();
   if (g) place(g);
   for (const t of tabs) t.show(!!g?.items.includes(t));
 }
@@ -190,38 +207,64 @@ function layout() {
 function place(g: Group) {
   const total = g.sizes.reduce((a, b) => a + b, 0);
   const dividers = panes.querySelectorAll<HTMLElement>('.divider');
+  const tops = heads.children as HTMLCollectionOf<HTMLElement>;
   let left = 0;
   g.items.forEach((t, i) => {
     const width = (g.sizes[i] / total) * 100;
     Object.assign(t.el.style, g.items.length > 1 ? { left: `calc(${left}% + 10px)`, right: 'auto', width: `calc(${width}% - 15px)` } : { left: '', right: '', width: '' });
+    if (tops[i]) Object.assign(tops[i].style, { left: `${left}%`, width: `${width}%` });
     left += width;
     if (dividers[i]) dividers[i].style.left = `${left}%`;
   });
 }
 
+const look = (t: Session) => (t.target.type === 'local' ? 'shell' : t.target.type);
+const heads = h('div', { class: 'heads' });
+panes.append(heads);
+let headed = '';
+/** In a split, each terminal has its own bar with its name and an x, exactly as wide as the terminal. */
+function drawHeads() {
+  const g = active && groups.get(active);
+  const items = g && g.items.length > 1 ? g.items : [];
+  const now = JSON.stringify(items.map((t) => [idOf(t), t.name, t.title, t.status, t === active]));
+  if (now === headed) return;
+  headed = now;
+  heads.replaceChildren(...items.map((t) => h('div', { class: `head${t === active ? ' active' : ''} ${t.status}`, title: t.title || t.name, onmousedown: (e: MouseEvent) => { if (e.button === 0 && !(e.target as HTMLElement).closest('button')) { e.preventDefault(); activate(t); } }, oncontextmenu: (e: MouseEvent) => tabMenu(e, t) },
+    icon(look(t)), h('span', { class: 'name' }, t.name), h('span', { class: 'gap' }),
+    h('button', { class: 'icon-button', 'aria-label': `Close ${t.name}`, title: 'Close', onclick: () => askClose(t, true) }, icon('close')))));
+  if (g) place(g);
+}
+
+/** Follows the mouse until the button is let go. */
+function drag(e: MouseEvent, moved: (by: number) => void, done = () => {}) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const move = (m: MouseEvent) => {
+    m.preventDefault();
+    if (!m.buttons) return up();
+    moved(m.clientX - e.clientX);
+  };
+  const up = () => {
+    window.removeEventListener('mousemove', move, true);
+    window.removeEventListener('mouseup', up, true);
+    done();
+    active?.term.focus();
+  };
+  window.addEventListener('mousemove', move, true);
+  window.addEventListener('mouseup', up, true);
+}
+
 function divider(g: Group, i: number) {
   const d = h('div', { class: 'divider', title: 'Drag to resize, double-click for equal widths', ondblclick: () => { even(g); place(g); } });
   d.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
     const total = g.sizes.reduce((a, b) => a + b, 0);
     const [a, b] = [g.sizes[i], g.sizes[i + 1]];
     const least = Math.min(total * 0.12, (a + b) / 2);
-    const move = (m: MouseEvent) => {
-      m.preventDefault();
-      if (!m.buttons) return up();
-      const by = ((m.clientX - e.clientX) / panes.clientWidth) * total;
-      g.sizes[i] = Math.max(least, Math.min(a + b - least, a + by));
+    drag(e, (px) => {
+      g.sizes[i] = Math.max(least, Math.min(a + b - least, a + (px / panes.clientWidth) * total));
       g.sizes[i + 1] = a + b - g.sizes[i];
       place(g);
-    };
-    const up = () => {
-      window.removeEventListener('mousemove', move, true);
-      window.removeEventListener('mouseup', up, true);
-      active?.term.focus();
-    };
-    window.addEventListener('mousemove', move, true);
-    window.addEventListener('mouseup', up, true);
+    });
   });
   return d;
 }
@@ -266,8 +309,9 @@ async function findSpeed(s: Session) {
   if (s.status !== 'open' || s.finding) return;
   const before = s.target.baud;
   const port = s.target.port;
-  const found = await s.findSpeed();
   s.term.focus();
+  const found = await s.findSpeed();
+  if (found === 'stopped') return;
   if (!found) return toast('Nothing readable came back at any common speed. Check the cable and that the device has power.', { bad: true });
   const saved = hosts.find((x) => x.type === 'serial' && x.name === s.name && x.device === port && (x.baud || settings.baud) !== found);
   if (saved) toast(`${s.name} runs at ${found}`, { action: 'Save to this host', run: () => { hosts = hosts.map((x) => (x.id === saved.id ? { ...x, baud: found } : x)); void saveHosts(); drawHosts(); } });
@@ -455,34 +499,56 @@ list.addEventListener('keydown', (e) => {
 /** Whether a tab is part of the split that is showing. */
 const together = (t: Session) => !!active && groups.get(active)!.items.length > 1 && groups.get(active)!.items.includes(t);
 
+/** What the tab bar shows: one tab for each terminal, and one for each split. */
+const units = () => [...new Set(tabs.map((t) => groups.get(t)!))];
+
 function tabMenu(e: MouseEvent, t: Session) {
   e.preventDefault();
-  const inSplit = groups.get(t)!.items.length > 1;
   menu(e, [
-    !!active && t !== active && !together(t) && { label: `Show beside ${active.name}`, run: () => bring(t) },
-    inSplit && { label: 'Take out of the split', run: () => unsplit(t) },
+    !!active && !together(t) && t !== active && { label: `Show beside ${active.name}`, run: () => bring(t) },
+    groups.get(t)!.items.length > 1 && { label: 'Take out of the split', run: () => unsplit(t) },
     t.target.type !== 'serial' && !t.onEnd && { label: 'Open again', run: () => open(t.name, t.target) },
     null,
     { label: 'Close', run: () => askClose(t, true) },
   ]);
 }
 
+function splitMenu(e: MouseEvent, g: Group) {
+  e.preventDefault();
+  menu(e, [
+    { label: 'Separate into tabs', run: () => { const keep = g.last ?? g.items[0]; [...g.items].slice(1).reverse().forEach(part); activate(keep); } },
+    null,
+    { label: `Close all ${g.items.length}`, run: () => {
+      for (const t of [...g.items]) if (!t.panel?.overrides.length) closeTab(t);
+      if (g.items.length) { activate(g.items[0]); askClose(g.items[0], true); }
+    } },
+  ]);
+}
+
 const ids = new WeakMap<Session, string>();
+function idOf(t: Session) {
+  if (!ids.has(t)) ids.set(t, newId());
+  return ids.get(t)!;
+}
 let drawn = '';
 function drawTabs() {
   // A redraw in the middle of a click would swallow it, so this happens only when a tab has changed.
-  const now = JSON.stringify([settings.keys.local, settings.keys.split, ...tabs.map((t) => {
-    if (!ids.has(t)) ids.set(t, newId());
-    return [ids.get(t), t.name, t.title, t.status, t.unread, t === active, together(t)];
-  })]);
+  const now = JSON.stringify([settings.keys.local, settings.keys.split, !!active, ...units().map((g) => [g.items.includes(active!), ...g.items.map((t) => [idOf(t), t.name, t.title, t.status, t.unread])])]);
   document.title = active ? `${active.name} - K-Square Terminal` : 'K-Square Terminal';
   if (now === drawn) return;
   drawn = now;
   tabbar.replaceChildren(
-    ...tabs.map((t) => h('div', { class: `tab${t === active ? ' active' : ''}${together(t) ? ' together' : ''} ${t.status}${t.unread ? ' unread' : ''}`, oncontextmenu: (e: MouseEvent) => tabMenu(e, t) },
-      h('button', { class: 'tab-name', role: 'tab', 'aria-selected': String(t === active), title: t.title || t.name, onclick: () => { if (!menuOpen()) activate(t); }, onauxclick: (e: MouseEvent) => { if (e.button === 1) askClose(t, true); } },
-        icon(t.target.type === 'local' ? 'shell' : t.target.type), h('span', {}, t.name)),
-      h('button', { class: 'icon-button', 'aria-label': `Close ${t.name}`, tabindex: '-1', onclick: () => askClose(t, true) }, icon('close')))),
+    ...units().map((g) => {
+      const on = g.items.includes(active!);
+      const t = g.items[0];
+      const many = g.items.length > 1;
+      const names = g.items.map((x) => x.name).join(' | ');
+      return h('div', { class: `tab${on ? ' active' : ''}${many ? ' many' : ` ${t.status}`}${g.items.some((x) => x.unread) ? ' unread' : ''}`, oncontextmenu: (e: MouseEvent) => (many ? splitMenu(e, g) : tabMenu(e, t)) },
+        h('button', { class: 'tab-name', role: 'tab', 'aria-selected': String(on), title: many ? names : t.title || t.name, onclick: () => { if (!menuOpen()) activate(g.last && g.items.includes(g.last) ? g.last : t); }, onauxclick: (e: MouseEvent) => { if (e.button === 1 && !many) askClose(t, true); } },
+          icon(many ? 'split' : look(t)), h('span', {}, names)),
+        // A split is closed one terminal at a time, with the x on each.
+        many ? null : h('button', { class: 'icon-button', 'aria-label': `Close ${t.name}`, tabindex: '-1', onclick: () => askClose(t, true) }, icon('close')));
+    }),
     h('button', { class: 'icon-button new-tab', title: `New local terminal (${showKey(settings.keys.local)})`, 'aria-label': 'New local terminal', onclick: openLocal }, icon('plus')),
     active ? h('button', { class: 'icon-button', title: `${ACTIONS.split[0]} (${showKey(settings.keys.split)})`, 'aria-label': ACTIONS.split[0], onclick: () => run('split') }, icon('split')) : '',
   );
@@ -504,7 +570,7 @@ function drawStatus() {
     h('span', { class: 'gap' }),
     s.panel && h('button', { class: `log${s.panel.overrides.length ? ' over' : s.panel.found ? ' on' : ''}`, 'aria-pressed': String(s.tools), title: `Overrides, live watch and checkout (${showKey(settings.keys.panel)})`, onclick: () => run('panel') },
       s.panel.overrides.length ? `${s.panel.overrides.length} overridden` : 'Panel tools') || '',
-    t.type === 'serial' && h('button', { class: 'log', disabled: s.finding, title: `Tries each common speed (${showKey(settings.keys.findSpeed)})`, onclick: () => run('findSpeed') }, 'Find speed') || '',
+    t.type === 'serial' && h('button', { class: 'log', disabled: s.finding, title: `Steps through the common speeds as you press Enter (${showKey(settings.keys.findSpeed)})`, onclick: () => run('findSpeed') }, 'Find speed') || '',
     t.type === 'serial' && h('label', {}, 'Speed ', h('select', { 'aria-label': 'Speed', onchange: (e: Event) => { void s.setBaud(Number((e.target as HTMLSelectElement).value)); s.term.focus(); } },
       ...[...new Set([...BAUDS, t.baud])].sort((a, b) => a - b).map((b) => h('option', { value: String(b), selected: b === t.baud }, String(b))))) || '',
     s.log ? h('button', { class: `log${s.logging ? ' on' : ''}`, title: s.log, onclick: () => run('openLog') }, s.logging ? 'Logging' : 'Open log') : h('span', { class: 'log' }, 'Not logging'),
@@ -625,7 +691,7 @@ function handleKey(e: KeyboardEvent): boolean {
   const stop = () => { e.preventDefault(); e.stopPropagation(); return true; };
   const a = actionFor(pressed, settings.keys);
   if (a) { run(a); return stop(); }
-  if (/^(Ctrl|Alt)\+[1-9]$/.test(pressed) && tabs[Number(pressed.slice(-1)) - 1]) { activate(tabs[Number(pressed.slice(-1)) - 1]); return stop(); }
+  if (/^(Ctrl|Alt)\+[1-9]$/.test(pressed) && units()[Number(pressed.slice(-1)) - 1]) { const g = units()[Number(pressed.slice(-1)) - 1]; activate(g.last && g.items.includes(g.last) ? g.last : g.items[0]); return stop(); }
   const inTerminal = !!active && active.el.contains(e.target as Node);
   if (inTerminal) {
     // Copies when something is selected. Otherwise Ctrl+C still stops the running program.

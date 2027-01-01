@@ -21,6 +21,10 @@ export class FakePanel {
   ].map(([name, desc, value, unit, status]) => ({ name, desc, value, unit, status, slots: new Map() }));
   drift = true;
   received = '';
+  /** What the point monitor watches, and how long it waits between passes. */
+  monitored = ['BLD990.AHU01.SAT', 'BLD990.AHU01.MAD', 'BLD990.FLR01.RM101.TEC:ROOM TEMP'];
+  every = 4000;
+  private running?: ReturnType<typeof setInterval>;
   private state!: State;
   private typed = '';
   private out: (s: string) => void;
@@ -39,9 +43,22 @@ export class FakePanel {
   }, true)) }); }
   private top() { this.menu(TOP, { P: () => this.point(), B: () => this.ask('Are you sure (Y/N) : ', (v) => (/^y/i.test(v) ? this.hello() : this.top())) }); }
   private point() { this.menu(POINT, {
-    L: () => this.ask('Point name : ', (v) => this.log(v)), C: () => this.command(), O: () => this.operation(), Q: () => this.top(),
+    L: () => this.ask('Point name : ', (v) => this.log(v)), C: () => this.command(), O: () => this.operation(), M: () => this.monitor(), Q: () => this.top(),
   }); }
   private find(v: string) { const re = new RegExp(`^${v.replace(/[.]/g, '\\.').replace(/\*/g, '.*') || '.*'}$`, 'i'); return this.points.filter((p) => re.test(p.name)); }
+
+  private monitor() { this.menu('Listpoints, Start, Add, Delete, rEmoveall, Quit', { Q: () => this.point(), S: () => {
+    const pass = () => {
+      this.say('12:22pm 09/15/2008 MON');
+      this.say('Point name');
+      this.say('         :Suffix       (Description)      Value/State    Status Priority');
+      this.print(this.points.filter((p) => this.monitored.includes(p.name)));
+      this.say('Delaying...');
+    };
+    pass();
+    this.running = setInterval(pass, this.every);
+  } }); }
+  end() { clearInterval(this.running); this.running = undefined; }
 
   private log(v: string) {
     const rows = this.find(v);
@@ -50,6 +67,11 @@ export class FakePanel {
     this.say('Point name');
     this.say('         :Suffix       (Description)      Value/State    Status Priority');
     this.say('-'.repeat(75));
+    this.print(rows);
+    this.say('End of report');
+    this.point();
+  }
+  private print(rows: Point[]) {
     for (const p of rows) {
       if (this.drift && p.name.endsWith('SAT') && !p.slots.size) p.value = (parseFloat(p.value) + 0.3).toFixed(1);
       const slot = [...p.slots.keys()].sort((a, b) => a - b)[0];
@@ -59,8 +81,6 @@ export class FakePanel {
       if (sub) { this.say(name); this.say(`         :${sub}    (${p.desc}) (${value})    ${p.status}   ${pri}`); }
       else this.say(`${name} (${p.desc})   ${value}    ${p.status}   ${pri}`);
     }
-    this.say('End of report');
-    this.point();
   }
   private command() { this.menu('Value, resetTotal, Quit', { Q: () => this.point(), V: () => this.ask('Point name : ', (v) => {
     const p = this.find(v)[0];
@@ -81,6 +101,10 @@ export class FakePanel {
     this.received += text;
     for (const c of text) {
       if (c === '\n' || c === '\0') continue;
+      if (this.running) {
+        if (c === '#') { this.end(); this.say('Report cancelled'); this.monitor(); }
+        continue;
+      }
       if (c === '#') { this.out(c); this.top(); continue; }
       const s = this.state;
       if ('menu' in s) {
@@ -97,12 +121,13 @@ export class FakePanel {
 
 if (process.argv[1]?.endsWith('fakepanel.ts')) {
   const [where, baud, appSide] = process.argv.slice(2);
-  const note = (p: FakePanel) => () => { if (process.env.STATE) fs.writeFileSync(process.env.STATE, JSON.stringify(p.points.map((x) => [x.name, [...x.slots]]))); };
+  const note = (p: FakePanel) => () => { if (process.env.STATE) fs.writeFileSync(process.env.STATE, JSON.stringify({ slots: p.points.map((x) => [x.name, [...x.slots]]), received: p.received })); };
   if (/^\d+$/.test(where)) {
     net.createServer((c) => {
       c.on('error', () => {});
       c.write(Buffer.from([255, 251, 1, 255, 251, 3]));
       const p = new FakePanel((s) => c.write(s, 'latin1'));
+      c.on('close', () => p.end());
       c.on('data', (d) => { p.input(strip(d)); note(p)(); });
     }).listen(Number(where), '127.0.0.1', () => console.log('ready'));
   } else {
@@ -112,8 +137,11 @@ if (process.argv[1]?.endsWith('fakepanel.ts')) {
     const right = () => execFileSync('python3', ['-c', ask, appSide]).toString().trim() === baud;
     const p = new FakePanel((s) => { const b = Buffer.from(s, 'latin1'); fs.writeSync(fd, right() ? b : b.map((x) => (x * 37 + 129) | 128)); }, true);
     const buf = Buffer.alloc(1000);
+    let raw = '';
     const read = () => fs.read(fd, buf, 0, 1000, null, (e, n) => {
       if (e) return process.exit();
+      raw += buf.toString('latin1', 0, n);
+      if (process.env.RAW) fs.writeFileSync(process.env.RAW, raw);
       if (right()) p.input(buf.toString('latin1', 0, n)); else fs.writeSync(fd, Buffer.from([0xf8, 0x80, 0xff, 0x9c, 0xe0, 0x00]));
       note(p)();
       read();

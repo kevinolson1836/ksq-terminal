@@ -7,25 +7,15 @@ import { FakePanel } from './fakepanel';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** The app's panel tools joined to a pretend panel, with output cut into small pieces as on a slow line. */
-function bench(o: { enter?: boolean; mute?: () => boolean } = {}) {
-  let shown = '';
-  let hidden = false;
-  let open = true;
-  const all = { text: '' };
-  const later: string[] = [];
-  const panel: Panel = new Panel({
-    send: (t) => later.push(t), hide: async (on) => { hidden = on; }, reveal: () => {}, open: () => open, enter: () => !!o.enter, changed: () => {},
-  });
-  Object.assign(panel.t, { reply: 400, idle: 0, settle: 10, tick: 20 });
+/** The app's panel tools listening to a pretend panel, with output cut into small pieces as on a slow line. */
+function bench() {
+  const panel = new Panel(() => {});
   const pieces: string[] = [];
   const fake = new FakePanel((s) => { for (let i = 0; i < s.length; i += 7) pieces.push(s.slice(i, i + 7)); }, true);
-  const pump = setInterval(() => {
-    for (let i = 0; i < 40 && pieces.length; i++) { const s = pieces.shift()!; all.text += s; if (!hidden) shown += s; if (!o.mute?.()) panel.feed(s); }
-    while (later.length) fake.input(later.shift()!);
-  }, 1);
-  const type = async (s: string) => { for (const c of s) { later.push(c); await sleep(4); } await sleep(40); };
-  return { panel, fake, type, shown: () => shown, all, drop: () => { open = false; }, end: () => { clearInterval(pump); panel.close(); } };
+  fake.every = 60;
+  const pump = setInterval(() => { for (let i = 0; i < 40 && pieces.length; i++) panel.feed(pieces.shift()!); }, 1);
+  const type = async (s: string) => { for (const c of s) { fake.input(c); await sleep(4); } await sleep(40); };
+  return { panel, fake, type, end: () => { clearInterval(pump); fake.end(); panel.stop(); } };
 }
 
 describe('reading a panel', () => {
@@ -38,9 +28,7 @@ describe('reading a panel', () => {
     r.feed('F');
     expect(r.menu()).toBeUndefined();
     r.feed('\r\n>Point name : ------\b\b\b\b\b\b');
-    expect(r.question()).toBe('Point name : ');
-    r.feed('ABC\r\nABC (X) 1.0 -N- NONE\r\n');
-    expect(r.question()).toBeUndefined();
+    expect(r.prompt()).toBe('Point name : ');
   });
   it('reads report rows as the manual prints them', () => {
     const r = new Report();
@@ -76,65 +64,42 @@ describe('reading a panel', () => {
 });
 
 describe('with a panel', () => {
-  it('tracks what is commanded and releases it', async () => {
+  it('tracks what is commanded and released', async () => {
     const b = bench();
     await b.type('PCVBLD990.AHU01.MAD\r7.0\r8\rVBLD990.AHU01.MAD\r9\r10\rVBLD990.AHU01.RFN\rON\r8\rQ');
     expect(b.panel.overrides.map((o) => [o.point, o.value, o.slot])).toEqual([['BLD990.AHU01.MAD', '7.0', 8], ['BLD990.AHU01.MAD', '9', 10], ['BLD990.AHU01.RFN', 'ON', 8]]);
-    await b.panel.release(b.panel.overrides[0]);
-    expect([...b.fake.points[0].slots]).toEqual([[10, '9']]);
-    expect(b.panel.overrides).toHaveLength(2);
     await b.type('ORBLD990.AHU01.RFN\r8\rQ');
-    expect(b.panel.overrides.map((o) => o.slot)).toEqual([10]);
+    expect(b.panel.overrides.map((o) => [o.value, o.slot])).toEqual([['7.0', 8], ['9', 10]]);
     b.end();
   });
-  it('reads in the background and returns to the same menu', async () => {
+  it('follows the point monitor, pass by pass', async () => {
     const b = bench();
-    await sleep(20);
-    const before = b.shown();
-    const rows = await b.panel.read('BLD990*');
-    expect(rows).toHaveLength(5);
-    expect(rows[3]).toMatchObject({ description: 'OUTSIDE AIR (N) TEMP', value: '-4.5 DEG F' });
-    expect(b.panel.atTop).toBe(true);
-    expect(b.shown()).toBe(before);
-    expect(await b.panel.read('NOPE').catch((e) => e.message)).toBe('Point not found');
-    await sleep(30);
-    expect(b.panel.atTop).toBe(true);
+    await b.type('PMS');
+    await sleep(250);
+    expect(b.panel.live).toBe(true);
+    expect(b.panel.watched.map((w) => w.point)).toEqual(['BLD990.AHU01.MAD', 'BLD990.AHU01.SAT', 'BLD990.FLR01.RM101.TEC:ROOM TEMP']);
+    expect(b.panel.watched[1].history.length).toBeGreaterThan(2);
+    expect(b.panel.watched[0].history.every((v) => v === 11)).toBe(true);
+    await b.type('#');
+    expect(b.panel.live).toBe(false);
+    expect(b.panel.watched).toHaveLength(3); // the last values stay
+    await b.type('S');
+    await sleep(100);
+    expect(b.panel.live).toBe(true);
     b.end();
   });
-  it('watches, and never types into a question or while logged off', async () => {
+  it('remembers what a typed point log said, for the checkout', async () => {
     const b = bench();
-    b.panel.every = 0.05;
-    b.panel.watched = [{ point: 'BLD990.AHU01.SAT', rows: [] }, { point: 'NOPE', rows: [] }];
-    b.panel.watch(true);
-    await sleep(900);
-    expect(b.panel.watched[0].rows[0].history.length).toBeGreaterThan(1);
-    expect(b.panel.watched[1].error).toBe('Point not found');
-    b.panel.watch(false);
-    for (let i = 0; i < 40 && b.panel.busy; i++) await sleep(20);
-    await b.type('PC');
-    b.panel.watch(true);
-    b.fake.received = '';
-    await sleep(200);
-    expect(b.fake.received).toBe('');
-    expect(b.panel.note).toMatch(/main menu/);
+    await b.type('PLBLD990.AHU01*\r');
+    expect(b.panel.reading('bld990.ahu01.oat')).toMatchObject({ value: '-4.5 DEG F', status: '*F*' });
+    expect(b.panel.listed).toHaveLength(4);
+    expect(b.panel.watched).toHaveLength(0);
     b.end();
   });
-  it('gives up when the panel goes quiet, closes, or asks something unknown', async () => {
-    let mute = false;
-    const b = bench({ mute: () => mute });
-    await sleep(20);
-    mute = true;
-    expect(await b.panel.read('X').catch((e) => e.message)).toMatch(/stopped answering/);
-    mute = false;
-    b.end();
-    const c = bench();
-    await c.type('PCVBLD990.AHU01.MAD\r1\r8\rQ');
-    c.panel.overrides = [{ ...c.panel.overrides[0], slot: undefined }];
-    expect(await c.panel.release(c.panel.overrides[0]).catch((e) => e.message)).toMatch(/isn't known/);
-    expect(c.panel.overrides).toHaveLength(1);
-    expect(c.fake.points[0].slots.size).toBe(1);
-    c.drop();
-    expect(await c.panel.read('X').catch((e) => e.message)).toBe('Not connected');
-    c.end();
+  it('reads a monitor that redraws in place', () => {
+    const p = new Panel(() => {});
+    for (const v of ['70.0', '71.5']) p.feed(`\x1b[2J\x1b[H12:22pm 09/15/2008 MON\x1b[2;1HA.B (ROOM) ${v} DEG F -N- NONE\x1b[3;1HDelaying...`);
+    expect(p.watched[0].history).toEqual([70, 71.5]);
+    p.stop();
   });
 });

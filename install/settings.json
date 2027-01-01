@@ -101,7 +101,6 @@
       "on": true
     }
   ],
-  "panelEnter": false,
   "keys": {
     "local": "Ctrl+L",
     "serial": "Ctrl+S",

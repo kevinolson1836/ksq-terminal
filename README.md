@@ -27,7 +27,7 @@ Running it again updates the app and fetches the newest shared settings. Your ho
 | Ctrl+N | Add a host by typing one line: `nas admin@10.0.0.5 #Home` `boiler COM4 9600 #School` or `AHU panel telnet 10.0.0.9 #School` |
 | Ctrl+Shift+P | Find a host or command, or connect to an address without saving it |
 | Double-click a host | Connect. One click picks it, and right-click has edit, logs and more |
-| Ctrl+Shift+S | Split: show another terminal side by side, up to four. Ctrl+Shift+X takes one out |
+| Ctrl+Shift+S | Split: show another terminal side by side, up to four, each with its own bar and x. Ctrl+Shift+X takes one out |
 | Ctrl+W | Close the tab (twice for a live remote session). The x on the tab closes at once |
 | Ctrl+Left, Ctrl+Right | Change tab |
 | Ctrl+C, Ctrl+V | Copy a selection (or interrupt), paste |
@@ -51,13 +51,13 @@ Right-click a host and choose **Logs** for its last 10. From there, show all of 
 
 These work the same over serial and telnet, with the menus of the APOGEE BACnet firmware (manual 125-3020).
 
-- **Overrides** lists each point that you command, until it is released. Logging off with `B`, closing the tab or quitting asks first, and can release them all. It knows only what was commanded in that tab.
-- **Watch** reads points every few seconds while the panel waits at its main menu or Point menu. This stays out of the terminal and the log, and typing goes first.
-- **Checkout** works down a list of points, records pass or fail with the live value, and saves a CSV.
-- **Find speed** presses Enter at each common speed until the answer is readable.
-- Status and priority codes are colored by their own rules, under Settings > Color rules > Field panels.
+**The app never types to a panel.** Everything here comes from reading what the panel prints, and only your own keys and pastes are sent. (Telnet itself exchanges a few control bytes when it connects.)
 
-Menu letters are read from the menu on screen. A question the app doesn't know is cancelled with `#`, never guessed at. If a panel needs Enter after each menu letter, switch that on under Settings > Sessions and logs.
+- **Overrides** lists each point that you command, until you release it. Logging off with `B`, closing the tab or quitting asks first. It knows only what was commanded in that tab.
+- **Watch** shows the panel's own point monitor with trends. Type `P`, `M`, `S` to start it, and `P`, `M`, `A` to add a point to it.
+- **Checkout** works down a list of points, records pass or fail with the newest value that the panel printed, and saves a CSV. Keep the point monitor running, or log each point yourself.
+- **Find speed** goes to the next common speed each time you press Enter, and stops once the answer is readable.
+- Status and priority codes are colored by their own rules, under Settings > Color rules > Field panels.
 
 `node tests/fakepanel.ts 2323` starts a pretend panel to try it on, at `telnet 127.0.0.1:2323` with the password `panel`.
 

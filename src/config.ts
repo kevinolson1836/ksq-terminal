@@ -19,8 +19,6 @@ export interface Settings {
   rules: Rule[];
   /** Color rules for field panels. They come before the others, in serial and telnet sessions. */
   panelRules: Rule[];
-  /** Menu letters need Enter on this kind of panel. */
-  panelEnter: boolean;
   logPasswords: boolean;
   keys: Record<Action, string>;
   syncUrl: string;
@@ -101,7 +99,6 @@ export const defaults = (): Settings => ({
   highlight: true,
   rules: DEFAULT_RULES.map((r) => ({ ...r })),
   panelRules: PANEL_RULES.map((r) => ({ ...r })),
-  panelEnter: false,
   logPasswords: true,
   keys: Object.fromEntries(Object.entries(ACTIONS).map(([k, v]) => [k, v[1]])) as Record<Action, string>,
   syncUrl: 'https://www.kevinolson.org/terminal/settings.json',

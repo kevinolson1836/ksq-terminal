@@ -30,12 +30,18 @@ small { color: var(--soft); font-size: 12px; }
 .icon-button { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 4px; color: var(--soft); }
 .icon-button:hover { background: var(--hover); color: var(--fg); }
 
-#app { display: grid; grid-template: 100% / 248px minmax(0, 1fr); height: 100%; }
-#app.side-right { grid-template-columns: minmax(0, 1fr) 248px; }
+#app { display: grid; grid-template: 100% / var(--side-width, 248px) minmax(0, 1fr); height: 100%; }
+#app.side-right { grid-template-columns: minmax(0, 1fr) var(--side-width, 248px); }
 #app.side-right .side { order: 2; border-right: 0; border-left: 1px solid var(--line); }
 #app.no-side { grid-template-columns: minmax(0, 1fr); }
 #app.no-side .side { display: none; }
-@media (max-width: 640px) { #app, #app.side-right { grid-template-columns: 180px minmax(0, 1fr); } #app.side-right { grid-template-columns: minmax(0, 1fr) 180px; } }
+/* The edge of the sidebar. It lies over the line between the two, so it takes no room. */
+#app { position: relative; }
+.grip { position: absolute; z-index: 3; top: 0; bottom: 0; left: var(--side-width, 248px); width: 9px; margin-left: -5px; cursor: col-resize; }
+.grip:hover::before { content: ''; position: absolute; inset: 0 3px; background: var(--accent); }
+#app.side-right .grip { left: auto; right: var(--side-width, 248px); margin: 0 -5px 0 0; }
+#app.no-side .grip { display: none; }
+@media (max-width: 640px) { #app { --side-width: 180px !important; } }
 
 .side { display: flex; flex-direction: column; min-width: 0; background: var(--side); border-right: 1px solid var(--line); }
 .side-top { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--line); }
@@ -72,7 +78,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .tab:hover .icon-button, .tab.active .icon-button { opacity: 1; }
 .tab.active { height: 41px; margin-bottom: -1px; background: var(--bg); color: var(--fg); }
 .tab.active .tab-name .icon { color: var(--accent); }
-.tab.together:not(.active) { color: var(--fg); background: var(--raised); }
+.tab.many { flex-basis: 260px; padding-right: 12px; }
 .tab.unread { color: var(--fg); font-weight: 600; }
 .tab.ended .tab-name span { text-decoration: line-through; }
 .new-tab { margin-left: 6px; }
@@ -81,8 +87,12 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .panes { position: relative; flex: 1; min-width: 0; min-height: 0; background: var(--bg); }
 .pane { position: absolute; inset: 8px 4px 4px 10px; visibility: hidden; }
 .pane.shown { visibility: visible; }
-/* In a split, a line on top marks the terminal that gets the keys. */
-.pane.split.focus::before { content: ''; position: absolute; inset: -8px -5px auto -10px; height: 2px; background: var(--accent); }
+.pane.split { top: 38px; }
+.head { position: absolute; top: 0; display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 3px 0 10px; background: var(--side); border-bottom: 1px solid var(--line); color: var(--soft); }
+.head.active { background: var(--raised); color: var(--fg); }
+.head.active .icon:not(.icon-close) { color: var(--accent); }
+.head.ended .name { text-decoration: line-through; }
+.head .icon-button { width: 24px; height: 24px; }
 .divider { position: absolute; top: 0; bottom: 0; z-index: 1; width: 9px; margin-left: -4px; cursor: col-resize; }
 .divider::before { content: ''; position: absolute; inset: 0 4px; background: var(--line); }
 .divider:hover::before { inset: 0 3px; background: var(--accent); }
@@ -121,6 +131,9 @@ button.log:hover { text-decoration: underline; }
 .what { display: grid; flex: 1; min-width: 0; }
 .point { font: 12px var(--mono); overflow-wrap: anywhere; user-select: text; }
 .value { font: 600 16px var(--mono); user-select: text; }
+.hint.live { color: var(--green); }
+.list.old, .value.old { opacity: 0.6; }
+.reading { display: grid; gap: 2px; }
 .value.fresh { color: var(--accent); }
 small.red, small .red { color: var(--red); }
 small.yellow, small .yellow { color: var(--yellow); }

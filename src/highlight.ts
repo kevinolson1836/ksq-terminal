@@ -78,8 +78,17 @@ export class Highlighter {
     this.schedule();
   }
 
+  /**
+   * The colors go before their marker. xterm.js finds a color to remove by its marker's line, which is
+   * gone once the marker is, and what stays behind makes it miss other lines' colors.
+   */
+  private drop(d: { marker: IMarker; marks: IDecoration[] } | undefined) {
+    d?.marks.forEach((m) => m.dispose());
+    d?.marker.dispose();
+  }
+
   private reset() {
-    for (const d of this.drawn.values()) d.marker.dispose();
+    for (const d of this.drawn.values()) this.drop(d);
     this.drawn.clear();
   }
 
@@ -105,7 +114,7 @@ export class Highlighter {
     const kept = new Map<number, { text: string; marker: IMarker; marks: IDecoration[] }>();
     for (const d of this.drawn.values()) {
       if (d.marker.isDisposed) continue;
-      if (d.marker.line < first || d.marker.line >= last) d.marker.dispose();
+      if (d.marker.line < first || d.marker.line >= last) this.drop(d);
       else kept.set(d.marker.line, d);
     }
     this.drawn = kept;
@@ -119,7 +128,7 @@ export class Highlighter {
       text = text.slice(0, MAX_LINE);
       const old = this.drawn.get(y);
       if (old?.text !== text) {
-        old?.marker.dispose();
+        this.drop(old);
         this.drawn.delete(y);
         const hits = this.find(text);
         if (hits.length) {

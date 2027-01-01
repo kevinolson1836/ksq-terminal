@@ -124,7 +124,6 @@ export function settingsDialog(o: Options) {
         field('Default serial speed', number(s.baud, 50, 4000000, (n) => set({ baud: n }))),
         field('Enter sends (serial)', select(s.enter, [['cr', 'CR'], ['lf', 'LF'], ['crlf', 'CR LF']], (v) => set({ enter: v as 'cr' }))),
         field('Lines to keep', number(s.scrollback, 0, 200000, (n) => set({ scrollback: n })))),
-      check('Field panel menus need Enter after each letter', s.panelEnter, (v) => set({ panelEnter: v })),
       check('Open a local terminal at start', s.startLocal, (v) => set({ startLocal: v })),
     ];
   }
