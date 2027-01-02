@@ -3,7 +3,8 @@ import { PANEL_RULES } from '../src/config';
 import { compile, match } from '../src/highlight';
 import { Panel, parseList, readable, Reader, Report, statusWords } from '../src/panel';
 import { parseQuick } from '../src/quickadd';
-import { book, devices, facts, fileName, infoRows, matching, reportTitle, start } from '../src/checkout';
+import { book, devices, facts, fileName, infoRows, matching, reportTitle, start, reset, takeOut } from '../src/checkout';
+import { isHere, readNotes } from '../src/notes';
 import { FakePanel } from './fakepanel';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -100,7 +101,37 @@ describe('with a panel', () => {
     const p = new Panel(() => {});
     for (const v of ['70.0', '71.5']) p.feed(`\x1b[2J\x1b[H12:22pm 09/15/2008 MON\x1b[2;1HA.B (ROOM) ${v} DEG F -N- NONE\x1b[3;1HDelaying...`);
     expect(p.watched[0].history).toEqual([70, 71.5]);
+    expect(p.watched[0].readings.map((r) => parseFloat(r.text))).toEqual([70, 71.5]);
     p.stop();
+  });
+});
+
+describe('changing a checkout', () => {
+  const made = () => { const c = start('x'); c.points.push(...['a', 'b', 'c', 'd'].map((point) => ({ point, description: '', result: 'pass' as const, value: '1', status: '-N-', priority: 'NONE', note: 'n', at: 5 }))); return c; };
+  const names = (c: { points: { point: string }[] }) => c.points.map((p) => p.point).join('');
+  it('deletes points and puts them back in place', () => {
+    const c = made();
+    const back = takeOut(c, [c.points[1], c.points[3]]);
+    expect(names(c)).toBe('ac');
+    back(); back();
+    expect(names(c)).toBe('abcd');
+  });
+  it('resets a result but not its note', () => {
+    const c = made();
+    const back = reset([c.points[0]]);
+    expect(c.points[0]).toMatchObject({ result: '', value: '', at: 0, note: 'n' });
+    c.points[0].note = 'new';
+    back();
+    expect(c.points[0]).toMatchObject({ result: 'pass', value: '1', at: 5, note: 'new' });
+  });
+  it('knows which panel a note is from', () => {
+    const at = (name: string, instance: string, label: string) => ({ name, instance, label });
+    expect(isHere(at('P1', '7', 'COM3'), at('p1', '7', 'COM5'))).toBe(true);
+    expect(isHere(at('P1', '7', 'COM3'), at('P2', '7', 'COM3'))).toBe(false);
+    expect(isHere(at('', '8', 'COM3'), at('', '7', 'COM3'))).toBe(false);
+    expect(isHere(at('', '', 'AHU'), at('P1', '7', 'AHU'))).toBe(true);
+    expect(readNotes([{ id: 'a', text: 'hi' }, { id: 1 }, null])).toHaveLength(1);
+    expect(readNotes(null)).toEqual([]);
   });
 });
 

@@ -142,7 +142,12 @@ button.log:hover { text-decoration: underline; }
 .value.fresh { color: var(--accent); }
 small.red, small .red { color: var(--red); }
 small.yellow, small .yellow { color: var(--yellow); }
-.spark { width: 72px; height: 24px; flex: none; fill: none; stroke: var(--accent); stroke-width: 1.5; overflow: visible; }
+.watched { display: grid; gap: 4px; }
+.trace { position: relative; height: 32px; cursor: crosshair; }
+.trace .dot { position: absolute; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%; background: var(--accent); pointer-events: none; }
+.tip { position: absolute; z-index: 1; right: 0; bottom: calc(100% + 4px); display: flex; gap: 8px; align-items: baseline; padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--raised); white-space: nowrap; pointer-events: none; }
+.tip strong { font: 600 12px var(--mono); }
+.spark { display: block; width: 100%; height: 32px; fill: none; stroke: var(--accent); stroke-width: 1.5; overflow: visible; }
 .spark polyline { vector-effect: non-scaling-stroke; }
 .now { display: grid; gap: 8px; flex: none; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .now input { width: 100%; }
@@ -151,7 +156,16 @@ small.yellow, small .yellow { color: var(--yellow); }
 .fail { color: var(--red); }
 .item.pick { width: 100%; padding: 5px 6px; border: 0; border-radius: 4px; }
 .item.pick:hover, .item.pick.on { background: var(--hover); }
+.item.pick.sel { background: color-mix(in srgb, var(--accent), transparent 78%); }
+.item.pick.on.sel { box-shadow: inset 2px 0 var(--accent); }
+.picks { flex: 1 1 auto; gap: 1px !important; }
 .pick .point { flex: 1; }
+.note-form { display: grid; gap: 6px; flex: none; }
+.memo { align-items: start; }
+.memo .what { text-align: left; gap: 2px; }
+.memo-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tools .group-name { margin: 8px 0 0; font-size: 12px; font-weight: 600; color: var(--soft); }
+.two { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
 .pick small { white-space: nowrap; }
 .mark { width: 12px; flex: none; color: var(--green); font-weight: 700; }
 .mark.fail { flex: none; color: var(--red); }

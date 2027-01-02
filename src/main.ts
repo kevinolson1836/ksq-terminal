@@ -6,6 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke, type Port, type State, type Target } from './backend';
 import { ACTIONS, address, applyShared, newId, readHosts, readSettings, type Action, type Host, type Settings } from './config';
 import { flush, loadSaved } from './checkout';
+import { flushNotes, loadNotes } from './notes';
 import { Claude } from './claude';
 import { dialog, h, icon, logo, toast } from './dom';
 import { hostDialog } from './hostdialog';
@@ -19,7 +20,7 @@ import { settingsDialog } from './settingsdialog';
 import { theme } from './themes';
 
 const state = await invoke<State>('get_state');
-const checkoutNotices = await loadSaved().catch((e) => [String(e)]);
+const checkoutNotices = (await Promise.all([loadSaved(), loadNotes()].map((p) => p.catch((e) => [String(e)])))).flat();
 let settings = readSettings(state.settings);
 const before = settings;
 // The installer leaves new shared settings here, and they apply at the next start.
@@ -567,7 +568,7 @@ function drawTabs() {
     }),
     h('button', { class: 'icon-button new-tab', title: `New local terminal (${showKey(settings.keys.local)})`, 'aria-label': 'New local terminal', onclick: openLocal }, icon('plus')),
     active ? h('button', { class: 'icon-button', title: `${ACTIONS.split[0]} (${showKey(settings.keys.split)})`, 'aria-label': ACTIONS.split[0], onclick: () => run('split') }, icon('split')) : '',
-    active?.panel ? h('button', { class: 'tools-button', 'aria-pressed': String(active.tools), title: `Overrides, live watch, checkout and panel settings (${showKey(settings.keys.panel)})`, onclick: () => run('panel') }, icon('panel'), 'Panel tools') : '',
+    active?.panel ? h('button', { class: 'tools-button', 'aria-pressed': String(active.tools), title: `Overrides, live watch, checkout, panel settings and notes (${showKey(settings.keys.panel)})`, onclick: () => run('panel') }, icon('panel'), 'Panel tools') : '',
   );
   tabbar.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -727,14 +728,14 @@ const agreed = new WeakSet<Session>();
 void getCurrentWindow().onCloseRequested(async (e) => {
   const s = tabs.find((t) => t.panel?.overrides.length && !agreed.has(t));
   tabs.forEach((t) => t.savePanel());
-  if (!s) { await flush(); return; }
+  if (!s) { await Promise.all([flush(), flushNotes()]); return; }
   e.preventDefault();
   if (document.querySelector('dialog[open]')) return;
   activate(s);
   leaveDialog(s, 'Quit anyway', () => {
     agreed.add(s);
     if (tabs.some((t) => t.panel?.overrides.length && !agreed.has(t))) toast('Another panel has points overridden too. Close the window again to see it.');
-    else void flush().then(() => getCurrentWindow().destroy());
+    else void Promise.all([flush(), flushNotes()]).then(() => getCurrentWindow().destroy());
   }, () => active?.term.focus());
 });
 

@@ -8,8 +8,9 @@ import { definitions, instanceOf, nodeName, reportTitle, withInfo, type Info } f
 
 export interface Row { point: string; description: string; value: string; status: string; priority: string }
 export interface Override { point: string; value: string; slot?: number; at: number }
-export type Watched = Row & { history: number[]; changed: number }
-export interface Check { point: string; description: string; result: '' | 'pass' | 'fail'; value: string; status: string; priority: string; note: string; at: number; kind?: string; address?: string }
+export type Watched = Row & { history: number[]; /** What the panel printed for each number in the history, and when. */ readings: Reading[]; changed: number }
+export interface Reading { text: string; at: number }
+export interface Check { point: string; description: string; result: '' | 'pass' | 'fail'; value: string; status: string; priority: string; note: string; at: number; kind?: string; address?: string; /** Type and address were entered by hand. */ own?: boolean }
 
 const STATUS = String.raw`(?:[-*][A-Z0-9]{1,5}[-*])+`;
 const ROW = new RegExp(String.raw`^(.*?)\s+(${STATUS})\s+(NONE|PDL|EMER|SMOKE|OPER|BN\d{1,2})$`);
@@ -175,7 +176,7 @@ export class Panel {
   /** The rows of the last whole point log or other report. */
   listed: Row[] = [];
   private rows = new Report();
-  private history = new Map<string, number[]>();
+  private history = new Map<string, (Reading & { n: number })[]>();
   private slot?: number;
   private last = '';
   private late?: ReturnType<typeof setTimeout>;
@@ -270,10 +271,10 @@ export class Panel {
     this.watched = rows.map((r) => {
       const old = this.watched.find((x) => x.point === r.point);
       const n = parseFloat(r.value);
-      const history = [...(this.history.get(r.point) ?? []), ...(Number.isFinite(n) ? [n] : [])].slice(-HISTORY);
+      const history = [...(this.history.get(r.point) ?? []), ...(Number.isFinite(n) ? [{ n, text: r.value, at: now }] : [])].slice(-HISTORY);
       this.history.set(r.point, history);
       const same = !old || (old.value === r.value && old.status === r.status && old.priority === r.priority);
-      return { ...r, history, changed: same ? old?.changed ?? 0 : now };
+      return { ...r, history: history.map((x) => x.n), readings: history, changed: same ? old?.changed ?? 0 : now };
     });
     this.rows = new Report();
     this.monitoring = true;

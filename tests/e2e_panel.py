@@ -92,6 +92,10 @@ try:
     js("document.querySelector('.pane.shown textarea').focus()"); type_('m'); time.sleep(.3); type_('s')
     ok('the monitor shows up', until(lambda: 'Live' in text('.tools') and 'DEG F' in text('.tools')), text('.tools'))
     ok('with trends', until(lambda: len(q('.spark')) >= 2, 20), text('.tools')); time.sleep(.3); shot('3-watch')
+    trace = q('.trace')[-1]; ActionChains(d).move_to_element_with_offset(trace, -int(trace.size['width'] / 2) + 3, 0).perform()
+    first = until(lambda: text('.tip')); ok('pointing at a graph shows the value there', first and any(c.isdigit() for c in first) and ':' in first, first); time.sleep(5)
+    ok('and it stays through the next pass', bool(text('.tip')) and len(q('.dot')) == 1, text('.tools')); shot('3-hover')
+    ActionChains(d).move_to_element(q('.tools-nav')[0]).perform(); ok('until the mouse leaves', until(lambda: not q('.tip')))
     # Looks at the color of each character, since the terminal may split a code over several spans.
     lost = js("""const plain=getComputedStyle(document.querySelector('.pane.shown .xterm-rows')).color, out=[];
       for(const r of document.querySelectorAll('.pane.shown .xterm-rows > div')){let t='',c=[];

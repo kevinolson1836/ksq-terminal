@@ -241,6 +241,18 @@ fn delete_checkout(id: String) -> Result<(), String> {
     std::fs::remove_file(checkout_path(&id)?).map_err(|e| format!("Could not delete the checkout: {e}"))
 }
 
+#[tauri::command(async)]
+fn load_notes() -> Value {
+    let mut notices = vec![];
+    let notes = store::load(&store::config_dir(), "notes.json", &mut notices);
+    json!({ "notes": notes, "notices": notices })
+}
+
+#[tauri::command(async)]
+fn save_notes(value: Value) -> Result<(), String> {
+    save("notes.json", &value)
+}
+
 fn checkout_path(id: &str) -> Result<PathBuf, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("Not a checkout".into());
@@ -328,7 +340,7 @@ pub fn run() {
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, save_hosts, serial_ports, open_session, write_session, ack_session,
-            resize_session, set_baud, quiet_session, note_session, dev_start, dev_stop, dev_reply, close_session, save_file, save_book, load_checkouts, save_checkout, delete_checkout, open_file, pick_folder, fetch_settings,
+            resize_session, set_baud, quiet_session, note_session, dev_start, dev_stop, dev_reply, close_session, save_file, save_book, load_checkouts, save_checkout, delete_checkout, load_notes, save_notes, open_file, pick_folder, fetch_settings,
             host_logs, prepare_key, key_works, show_path, open_link, clip_read, clip_write
         ])
         .build(tauri::generate_context!())

@@ -107,6 +107,19 @@ export function devices(info: Info[]): string[][] {
   return out.length ? [['Device', 'Description', 'Application', 'Application status', 'FLN and address', 'Device status'], ...out] : [];
 }
 
+/** Takes points out, and returns a way to put them back where they were. */
+export function takeOut(c: Checkout, out: Check[]): () => void {
+  const was = c.points.map((p, i) => ({ p, i })).filter((x) => out.includes(x.p));
+  c.points = c.points.filter((p) => !out.includes(p));
+  return () => { for (const { p, i } of was) if (!c.points.includes(p)) c.points.splice(i, 0, p); };
+}
+/** Makes points unchecked again. Their notes stay. Returns a way to undo it. */
+export function reset(list: Check[]): () => void {
+  const was = list.map((p) => ({ p, old: { ...p } }));
+  for (const p of list) Object.assign(p, { result: '', value: '', status: '', priority: '', at: 0 });
+  return () => { for (const { p, old } of was) Object.assign(p, { result: old.result, value: old.value, status: old.status, priority: old.priority, at: old.at }); };
+}
+
 export const title = (c: Pick<Checkout, 'name' | 'instance' | 'label'>) => [c.name || c.label, c.instance].filter(Boolean).join(' · ');
 export const progress = (c: Checkout) => ({ done: c.points.filter((p) => p.result).length, bad: c.points.filter((p) => p.result === 'fail').length, all: c.points.length });
 
