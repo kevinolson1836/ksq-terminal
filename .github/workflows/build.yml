@@ -48,7 +48,7 @@ jobs:
         shell: powershell
         run: |
           $s = Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','out' -PassThru
-          Start-Sleep 3
+          foreach ($i in 1..60) { try { Invoke-WebRequest http://127.0.0.1:8123/SHA256SUMS -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 } }
           $env:KSQ_BASE = 'http://127.0.0.1:8123'; $env:KSQ_SETTINGS = "$env:KSQ_BASE/settings.json"
           Get-Content -Raw install/install.ps1 | Invoke-Expression
           Stop-Process $s
@@ -57,7 +57,8 @@ jobs:
       - name: Try the installer script on macOS and Linux
         if: runner.os != 'Windows'
         run: |
-          python3 -m http.server 8123 --bind 127.0.0.1 --directory out & sleep 3
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory out &
+          curl -fsS --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8123/SHA256SUMS
           KSQ_BASE=http://127.0.0.1:8123 KSQ_SETTINGS=http://127.0.0.1:8123/settings.json sh install/install.sh
       - run: rm out/SHA256SUMS out/settings.json
       - uses: actions/upload-artifact@v4
