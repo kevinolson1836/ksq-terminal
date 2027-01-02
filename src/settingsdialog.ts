@@ -1,5 +1,5 @@
 import { invoke } from './backend';
-import { ACTIONS, applyShared, DEFAULT_RULES, readHosts, shareable, type Action, type Host, type Rule, type Settings } from './config';
+import { ACTIONS, applyShared, DEFAULT_RULES, PANEL_RULES, readHosts, shareable, type Action, type Host, type Rule, type Settings } from './config';
 import { dialog, h, icon, toast } from './dom';
 import { compile, match, patternError } from './highlight';
 import { field, select } from './hostdialog';
@@ -9,15 +9,17 @@ import { theme, THEMES } from './themes';
 interface Options {
   settings(): Settings; change(s: Settings): void; hosts(): Host[]; setHosts(h: Host[]): void;
   shells: [string, string][]; logDir: string; configDir: string; version: string;
-  showPath(p: string): void; done(): void;
+  showPath(p: string): void; done(): void; claude(): string;
 }
 
 const SAMPLE = '2026-12-31 17:20:01 AHU-3 online at 10.20.0.14, retry 2, ERROR: sensor offline 00:1a:2b:3c:4d:5e';
+const PANEL_SAMPLE = 'BLD990.AHU01.SAT (SUPPLY AIR TEMP) 78.4 DEG F *A* OPER';
 let sample = SAMPLE;
+let which: 'rules' | 'panelRules' = 'rules';
 
 export function settingsDialog(o: Options) {
   const set = (part: Partial<Settings>) => o.change({ ...o.settings(), ...part });
-  const pages: [string, () => Node[]][] = [['Look', look], ['Color rules', rules], ['Sessions and logs', sessions], ['Shortcuts', shortcuts], ['Move and sync', sync]];
+  const pages: [string, () => (Node | string)[]][] = [['Look', look], ['Color rules', rules], ['Sessions and logs', sessions], ['Shortcuts', shortcuts], ['Move and sync', sync], ['Developer', developer]];
   const body = h('div', { class: 'page' });
   const nav = h('nav', {}, ...pages.map(([name], i) => h('button', { onclick: () => show(i) }, name)));
   const d = dialog('sheet settings', 'Settings', o.done, h('div', { class: 'settings-in' }, h('div', { class: 'settings-nav' }, h('h2', {}, 'Settings'), nav, h('small', {}, `Version ${o.version}`)), body,
@@ -58,7 +60,7 @@ export function settingsDialog(o: Options) {
     ];
   }
 
-  function rules(): Node[] {
+  function rules(): (Node | string)[] {
     const s = o.settings();
     const colors = theme(s.theme).colors as Record<string, string>;
     const names = ['red', 'yellow', 'green', 'cyan', 'blue', 'magenta', 'white', 'brightBlack'];
@@ -66,7 +68,7 @@ export function settingsDialog(o: Options) {
     const preview = h('div', { class: 'preview', 'aria-live': 'polite' });
     const draw = () => {
       const now = o.settings();
-      const hits = match(sample, compile(now.highlight ? now.rules : [], (n) => colors[n] ?? n)).sort((a, b) => a.start - b.start);
+      const hits = match(sample, compile(now.highlight ? (which === 'rules' ? now.rules : [...now.panelRules, ...now.rules]) : [], (n) => colors[n] ?? n)).sort((a, b) => a.start - b.start);
       const out: (string | Node)[] = [];
       let at = 0;
       for (const x of hits) {
@@ -77,9 +79,9 @@ export function settingsDialog(o: Options) {
       }
       preview.replaceChildren(...out, sample.slice(at));
     };
-    const edit = (i: number, part: Partial<Rule>) => { set({ rules: o.settings().rules.map((r, n) => (n === i ? { ...r, ...part } : r)) }); draw(); };
-    const move = (i: number) => { const r = [...s.rules]; [r[i - 1], r[i]] = [r[i], r[i - 1]]; set({ rules: r }); again(); };
-    const rows = s.rules.map((r, i) => {
+    const edit = (i: number, part: Partial<Rule>) => { set({ [which]: o.settings()[which].map((r, n) => (n === i ? { ...r, ...part } : r)) }); draw(); };
+    const move = (i: number) => { const r = [...s[which]]; [r[i - 1], r[i]] = [r[i], r[i - 1]]; set({ [which]: r }); again(); };
+    const rows = s[which].map((r, i) => {
       const err = h('small', { class: 'problem' }, patternError(r.pattern));
       const chip = select(r.color, [...names, ...(names.includes(r.color) ? [] : [r.color])].map((n) => [n, labels[n] ?? n[0].toUpperCase() + n.slice(1)]), (v) => { chip.style.color = colors[v] ?? v; edit(i, { color: v }); });
       chip.style.color = colors[r.color] ?? r.color;
@@ -91,17 +93,20 @@ export function settingsDialog(o: Options) {
         chip,
         h('label', { class: 'check', title: 'Match capitals and small letters alike' }, h('input', { type: 'checkbox', checked: !!r.ignoreCase, onchange: (e: Event) => edit(i, { ignoreCase: (e.target as HTMLInputElement).checked }) }), 'Any case'),
         h('button', { class: 'quiet', disabled: i === 0, title: 'Where two rules overlap, the higher one wins', onclick: () => move(i) }, 'Up'),
-        h('button', { class: 'icon-button', 'aria-label': `Delete ${r.name}`, onclick: () => { set({ rules: s.rules.filter((_, n) => n !== i) }); again(); } }, icon('close')),
+        h('button', { class: 'icon-button', 'aria-label': `Delete ${r.name}`, onclick: () => { set({ [which]: s[which].filter((_, n) => n !== i) }); again(); } }, icon('close')),
         err);
     });
     draw();
     return [
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Rules for' }, ...([['rules', 'Every session'], ['panelRules', 'Field panels']] as const).map(([k, l]) =>
+        h('button', { 'aria-pressed': String(which === k), onclick: () => { which = k; sample = k === 'rules' ? SAMPLE : PANEL_SAMPLE; again(); } }, l))),
+      which === 'panelRules' ? h('p', { class: 'note' }, 'Used in serial and telnet sessions, ahead of the rules for every session.') : '',
       check('Color the output', s.highlight, (v) => { set({ highlight: v }); draw(); }),
       field('Try your rules on a line', h('input', { class: 'mono', type: 'text', value: sample, spellcheck: false, oninput: (e: Event) => { sample = (e.target as HTMLInputElement).value; draw(); } })),
       preview, h('div', { class: 'rules' }, ...rows),
       h('div', { class: 'buttons start' },
-        h('button', { class: 'quiet', onclick: () => { set({ rules: [...o.settings().rules, { name: '', pattern: '', color: 'yellow', on: true }] }); again(); body.querySelector<HTMLElement>('.rule:last-child input[type=text]')?.focus(); } }, 'Add a rule'),
-        h('button', { class: 'quiet', onclick: () => { const before = s.rules; set({ rules: DEFAULT_RULES.map((r) => ({ ...r })) }); again(); toast('Rules reset', { action: 'Undo', run: () => { set({ rules: before }); again(); } }); } }, 'Reset to defaults')),
+        h('button', { class: 'quiet', onclick: () => { set({ [which]: [...o.settings()[which], { name: '', pattern: '', color: 'yellow', on: true }] }); again(); body.querySelector<HTMLElement>('.rule:last-child input[type=text]')?.focus(); } }, 'Add a rule'),
+        h('button', { class: 'quiet', onclick: () => { const before = s[which]; set({ [which]: (which === 'rules' ? DEFAULT_RULES : PANEL_RULES).map((r) => ({ ...r })) }); again(); toast('Rules reset', { action: 'Undo', run: () => { set({ [which]: before }); again(); } }); } }, 'Reset to defaults')),
     ];
   }
 
@@ -109,7 +114,8 @@ export function settingsDialog(o: Options) {
     const s = o.settings();
     return [
       check('Save a log of every new session', s.log, (v) => set({ log: v })),
-      h('p', { class: 'note' }, 'Logs hold the output and what you type. Typing at a password prompt is left out, but that can miss unusual prompts, and a password typed inside a command is saved like any other text.'),
+      h('p', { class: 'note' }, 'Logs hold the output and what you type. In local and SSH sessions, typing at a password prompt is left out, but that can miss unusual prompts, and a password typed inside a command is saved like any other text.'),
+      check('Log passwords too in serial and telnet sessions', s.logPasswords, (v) => set({ logPasswords: v })),
       h('div', { class: 'fields' }, field('Log folder', h('input', { type: 'text', value: s.logDir, placeholder: o.logDir, spellcheck: false, onchange: (e: Event) => set({ logDir: (e.target as HTMLInputElement).value.trim() }) }), undefined, 'wide'),
         h('div', { class: 'buttons start end' }, h('button', { class: 'quiet', onclick: async () => { const p = await invoke<string | null>('pick_folder'); if (p) { set({ logDir: p }); again(); } } }, 'Choose'), h('button', { class: 'quiet', onclick: () => o.showPath(o.settings().logDir || o.logDir) }, 'Open'))),
       h('hr'),
@@ -180,6 +186,19 @@ export function settingsDialog(o: Options) {
         }) }, 'Add hosts from a file')),
       h('hr'),
       h('div', { class: 'buttons start' }, h('button', { class: 'link', onclick: () => o.showPath(o.configDir) }, 'Open the folder with both files')),
+    ];
+  }
+
+  function developer(): Node[] {
+    const s = o.settings();
+    return [
+      h('p', { class: 'note' }, 'For testing and debugging. Claude Code can then read the tabs that you switch on, and type in the ones that are serial or telnet. What it reads goes to Anthropic, including addresses and point names.'),
+      check('Let Claude Code connect to this app', s.devClaude, (v) => { set({ devClaude: v }); setTimeout(again, 400); }),
+      ...(s.devClaude ? [
+        h('p', { class: 'note' }, 'Every step shows in the Claude area under the terminal, where Stop Claude takes all tabs away at once. No tab is on until you choose it, and that ends when the tab closes. On a live panel, what it types acts on real equipment.'),
+        h('p', { class: 'note' }, 'Open Claude Code in that area starts it beside your terminal, already connected. It has to be installed and signed in. To connect one that runs elsewhere:'),
+        h('input', { class: 'mono', type: 'text', readOnly: true, 'aria-label': 'Command', value: `claude --mcp-config "${o.claude()}"`, onfocus: (e: Event) => (e.target as HTMLInputElement).select() }),
+      ] : []),
     ];
   }
 

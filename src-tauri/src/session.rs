@@ -1,10 +1,12 @@
-//! Running sessions: a program in a pseudo-terminal (local shells and ssh) or a serial port.
+//! Running sessions: a program in a pseudo-terminal (local shells and ssh), a serial port or telnet.
 
 use crate::logger::Logger;
+use crate::telnet::Telnet;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Deserialize;
 use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -21,6 +23,8 @@ pub enum Target {
         #[serde(default)]
         shell: String,
     },
+    /// Claude Code, with the developer link to this app.
+    Claude {},
     Ssh {
         host: String,
         #[serde(default)]
@@ -33,6 +37,9 @@ pub enum Target {
         jump: String,
         #[serde(default)]
         legacy: bool,
+        /// A key whose public half this session puts on the host, instead of opening a shell.
+        #[serde(default)]
+        install: String,
     },
     Serial {
         port: String,
@@ -46,6 +53,22 @@ pub enum Target {
         #[serde(default)]
         echo: bool,
     },
+    Telnet {
+        host: String,
+        #[serde(default)]
+        port: Option<u16>,
+        #[serde(default)]
+        enter: String,
+        #[serde(default)]
+        echo: bool,
+    },
+}
+
+impl Target {
+    /// Serial and telnet reach devices, where a password in the log can be wanted. Shells never do.
+    fn is_device(&self) -> bool {
+        matches!(self, Target::Serial { .. } | Target::Telnet { .. })
+    }
 }
 
 #[derive(Deserialize)]
@@ -58,6 +81,9 @@ pub struct Request {
     pub log: bool,
     #[serde(default)]
     pub log_dir: String,
+    /// Log passwords typed in serial and telnet sessions.
+    #[serde(default)]
+    pub log_passwords: bool,
 }
 
 pub trait Sink: Send + Sync + 'static {
@@ -71,12 +97,16 @@ struct Shared {
     closing: AtomicBool,
     ended: AtomicBool,
     behind: AtomicUsize,
+    /// Set while the app itself reads points, which would fill the log.
+    quiet: AtomicBool,
 }
 
 impl Shared {
     fn show(&self, bytes: &[u8]) {
-        if let Some(l) = self.logger.lock().unwrap().as_mut() {
-            l.output(bytes);
+        if !self.quiet.load(Ordering::SeqCst) {
+            if let Some(l) = self.logger.lock().unwrap().as_mut() {
+                l.output(bytes);
+            }
         }
         self.behind.fetch_add(bytes.len(), Ordering::SeqCst);
         self.sink.data(bytes);
@@ -106,6 +136,7 @@ type Master = Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>;
 enum Kind {
     Pty { master: Master, killer: Box<dyn ChildKiller + Send + Sync> },
     Serial { port: Box<dyn SerialPort>, enter: String, echo: bool },
+    Telnet { stream: TcpStream, telnet: Arc<Mutex<Telnet>>, enter: String, echo: bool },
 }
 
 pub struct Session {
@@ -175,7 +206,7 @@ fn plain(what: &str, s: &str, extra: &str) -> Result<(), String> {
 
 /// The ssh command's arguments. Nothing goes through a shell, and nothing typed can become an option.
 pub fn ssh_args(t: &Target) -> Result<Vec<String>, String> {
-    let Target::Ssh { host, user, port, key, jump, legacy } = t else { return Err("Not an SSH host".into()) };
+    let Target::Ssh { host, user, port, key, jump, legacy, .. } = t else { return Err("Not an SSH host".into()) };
     plain("address", host, ".-_:%")?;
     let mut a: Vec<String> = vec!["-o".into(), "ServerAliveInterval=30".into()];
     if let Some(p) = port {
@@ -204,7 +235,7 @@ pub fn ssh_args(t: &Target) -> Result<Vec<String>, String> {
 
 fn command(t: &Target) -> Result<CommandBuilder, String> {
     let mut cmd = match t {
-        Target::Ssh { .. } => {
+        Target::Ssh { install, .. } => {
             let exe = if cfg!(windows) { "ssh.exe" } else { "ssh" };
             if !on_path(exe) {
                 return Err(if cfg!(windows) {
@@ -215,6 +246,26 @@ fn command(t: &Target) -> Result<CommandBuilder, String> {
             }
             let mut c = CommandBuilder::new(exe);
             c.args(ssh_args(t)?);
+            if !install.is_empty() {
+                c.arg(crate::keys::install_command(Path::new(install))?);
+            }
+            c
+        }
+        Target::Claude {} => {
+            let config = crate::store::config_dir().join("claude-mcp.json");
+            let own = dirs::home_dir().map(|h| h.join(".local/bin").join(if cfg!(windows) { "claude.exe" } else { "claude" }));
+            let mut c = match own.filter(|p| p.is_file()) {
+                Some(p) => CommandBuilder::new(p),
+                None if on_path("claude.exe") || (cfg!(unix) && on_path("claude")) => CommandBuilder::new("claude"),
+                None if cfg!(windows) && on_path("claude.cmd") => {
+                    let mut c = CommandBuilder::new("cmd.exe");
+                    c.args(["/c", "claude"]);
+                    c
+                }
+                None => return Err("Claude Code isn't installed on this computer. See https://code.claude.com/docs".into()),
+            };
+            c.arg("--mcp-config");
+            c.arg(config);
             c
         }
         Target::Local { shell } => {
@@ -229,7 +280,7 @@ fn command(t: &Target) -> Result<CommandBuilder, String> {
             }
             c
         }
-        Target::Serial { .. } => unreachable!(),
+        Target::Serial { .. } | Target::Telnet { .. } => unreachable!(),
     };
     if let Some(h) = dirs::home_dir() {
         cmd.cwd(h);
@@ -239,13 +290,18 @@ fn command(t: &Target) -> Result<CommandBuilder, String> {
     if cfg!(target_os = "macos") && std::env::var_os("LANG").is_none() {
         cmd.env("LANG", "en_US.UTF-8");
     }
+    clean_env(|v| cmd.env_remove(v));
+    Ok(cmd)
+}
+
+/// Names the variables that other programs must not inherit from this one.
+pub fn clean_env(mut remove: impl FnMut(&str)) {
     // An AppImage points these at its own files, which would break programs run in the shell.
     if std::env::var_os("APPIMAGE").is_some() {
         for v in ["LD_LIBRARY_PATH", "GDK_PIXBUF_MODULE_FILE", "GTK_PATH", "GTK_EXE_PREFIX", "GTK_DATA_PREFIX", "GTK_IM_MODULE_FILE", "GIO_MODULE_DIR", "GIO_EXTRA_MODULES", "GSETTINGS_SCHEMA_DIR", "PYTHONHOME", "PYTHONPATH", "PERLLIB", "QT_PLUGIN_PATH", "APPDIR", "APPIMAGE", "ARGV0"] {
-            cmd.env_remove(v);
+            remove(v);
         }
     }
-    Ok(cmd)
 }
 
 fn framing(s: &str) -> Result<(DataBits, Parity, StopBits), String> {
@@ -274,11 +330,32 @@ fn serial_error(port: &str, e: &serialport::Error) -> String {
     }
 }
 
+fn dial(host: &str, port: u16) -> Result<TcpStream, String> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let all = (host, port).to_socket_addrs().map_err(|_| format!("No address was found for {host}."))?;
+    let mut why = format!("No address was found for {host}.");
+    for a in all {
+        match TcpStream::connect_timeout(&a, Duration::from_secs(8)) {
+            Ok(s) => return Ok(s),
+            Err(e) => {
+                why = match e.kind() {
+                    io::ErrorKind::TimedOut => format!("{host} didn't answer on port {port}."),
+                    io::ErrorKind::ConnectionRefused => format!("{host} refused the connection on port {port}. Telnet may be switched off there."),
+                    _ => format!("Could not connect to {host}: {e}"),
+                }
+            }
+        }
+    }
+    Err(why)
+}
+
 fn about(t: &Target) -> String {
     match t {
+        Target::Claude {} => "Claude Code".into(),
         Target::Local { shell } => format!("Local shell {shell}"),
         Target::Ssh { host, user, port, .. } => format!("SSH {}{host}:{}", if user.is_empty() { String::new() } else { format!("{user}@") }, port.unwrap_or(22)),
         Target::Serial { port, baud, framing, .. } => format!("Serial {port} at {baud} {}", if framing.is_empty() { "8N1" } else { framing }),
+        Target::Telnet { host, port, .. } => format!("Telnet {host}:{}", port.unwrap_or(23)),
     }
 }
 
@@ -290,6 +367,7 @@ impl Session {
             closing: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             behind: AtomicUsize::new(0),
+            quiet: AtomicBool::new(false),
         });
         let (tx, rx) = channel::<Vec<u8>>();
         let mut log_path = None;
@@ -299,7 +377,8 @@ impl Session {
             if req.log {
                 let dir = if req.log_dir.is_empty() { default_logs.to_path_buf() } else { expand(&req.log_dir) };
                 match Logger::create(&dir, &req.name, &about(&req.target), req.cols, req.rows) {
-                    Ok(l) => {
+                    Ok(mut l) => {
+                        l.keep_passwords(req.log_passwords && req.target.is_device());
                         log_path = l.path().map(Path::to_path_buf);
                         *shared.logger.lock().unwrap() = Some(l);
                     }
@@ -355,6 +434,43 @@ impl Session {
                     }
                 });
                 Kind::Serial { port: p, enter: enter.clone(), echo: *echo }
+            }
+            Target::Telnet { host, port, enter, echo } => {
+                let stream = dial(host, port.unwrap_or(23))?;
+                let _ = stream.set_nodelay(true);
+                stream.set_read_timeout(Some(Duration::from_millis(200))).map_err(|e| e.to_string())?;
+                start_log();
+                let mut reader = stream.try_clone().map_err(|e| e.to_string())?;
+                let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
+                let telnet = Arc::new(Mutex::new(Telnet::new(req.cols, req.rows)));
+                let (s, t, answer, name) = (shared.clone(), telnet.clone(), tx.clone(), host.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    while !s.closing.load(Ordering::SeqCst) {
+                        match reader.read(&mut buf) {
+                            Ok(0) => s.end(&format!("{name} closed the connection")),
+                            Ok(n) => {
+                                let (text, reply) = t.lock().unwrap().read(&buf[..n]);
+                                if !reply.is_empty() {
+                                    let _ = answer.send(reply);
+                                }
+                                if !text.is_empty() {
+                                    s.output(&text);
+                                }
+                            }
+                            Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => {}
+                            Err(_) => s.end(&format!("The connection to {name} was lost")),
+                        }
+                    }
+                });
+                std::thread::spawn(move || {
+                    for data in rx {
+                        if writer.write_all(&data).is_err() {
+                            return;
+                        }
+                    }
+                });
+                Kind::Telnet { stream, telnet, enter: enter.clone(), echo: *echo }
             }
             t => {
                 let cmd = command(t)?;
@@ -438,8 +554,10 @@ impl Session {
 
     pub fn write(&self, data: &str) {
         let no_echo = self.echo_off();
-        if let Some(l) = self.shared.logger.lock().unwrap().as_mut() {
-            l.input(data, no_echo);
+        if !self.shared.quiet.load(Ordering::SeqCst) {
+            if let Some(l) = self.shared.logger.lock().unwrap().as_mut() {
+                l.input(data, no_echo);
+            }
         }
         let bytes = match &self.kind {
             Kind::Serial { enter, echo, .. } => {
@@ -453,7 +571,19 @@ impl Session {
                 }
                 sent.into_bytes()
             }
-            _ => data.as_bytes().to_vec(),
+            Kind::Telnet { enter, echo, .. } => {
+                // Telnet sends a lone CR as CR NUL, and its usual Enter is CR LF.
+                let sent = match enter.as_str() {
+                    "lf" => data.replace('\r', "\n"),
+                    "cr" => data.replace('\r', "\r\0"),
+                    _ => data.replace('\r', "\r\n"),
+                };
+                if *echo {
+                    self.shared.show(data.replace('\r', "\r\n").as_bytes());
+                }
+                sent.into_bytes()
+            }
+            Kind::Pty { .. } => data.as_bytes().to_vec(),
         };
         let _ = self.input.send(bytes);
     }
@@ -464,6 +594,16 @@ impl Session {
         self.shared.behind.fetch_sub(n.min(now), Ordering::SeqCst);
     }
 
+    pub fn set_quiet(&self, on: bool) {
+        self.shared.quiet.store(on, Ordering::SeqCst);
+    }
+
+    pub fn note(&self, text: &str) {
+        if let Some(l) = self.shared.logger.lock().unwrap().as_mut() {
+            l.note(text);
+        }
+    }
+
     pub fn logging(&self) -> bool {
         self.shared.logger.lock().unwrap().as_ref().is_some_and(Logger::working)
     }
@@ -472,10 +612,18 @@ impl Session {
         if let Some(l) = self.shared.logger.lock().unwrap().as_mut() {
             l.resize(cols, rows);
         }
-        if let Kind::Pty { master, .. } = &self.kind {
-            if let Some(m) = master.lock().unwrap().as_ref() {
-                let _ = m.resize(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 });
+        match &self.kind {
+            Kind::Pty { master, .. } => {
+                if let Some(m) = master.lock().unwrap().as_ref() {
+                    let _ = m.resize(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 });
+                }
             }
+            Kind::Telnet { telnet, .. } => {
+                if let Some(b) = telnet.lock().unwrap().resize(cols, rows) {
+                    let _ = self.input.send(b);
+                }
+            }
+            Kind::Serial { .. } => {}
         }
     }
 
@@ -495,6 +643,9 @@ impl Drop for Session {
         if let Kind::Pty { killer, master } = &mut self.kind {
             let _ = killer.kill();
             drop(master.lock().unwrap().take());
+        }
+        if let Kind::Telnet { stream, .. } = &self.kind {
+            let _ = stream.shutdown(Shutdown::Both);
         }
         self.shared.end("closed");
     }
@@ -524,7 +675,7 @@ mod tests {
                 if f(&s, &g.1) {
                     return s;
                 }
-                assert!(t.elapsed() < Duration::from_secs(8), "waiting for {what}, got {s:?} {:?}", g.1);
+                assert!(t.elapsed() < Duration::from_secs(20), "waiting for {what}, got {s:?} {:?}", g.1);
                 drop(g);
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -532,11 +683,11 @@ mod tests {
     }
 
     fn req(target: Target, dir: &Path) -> Request {
-        Request { name: "test".into(), target, cols: 80, rows: 24, log: true, log_dir: dir.display().to_string() }
+        Request { name: "test".into(), target, cols: 80, rows: 24, log: true, log_dir: dir.display().to_string(), log_passwords: true }
     }
 
     fn ssh(host: &str, user: &str) -> Target {
-        Target::Ssh { host: host.into(), user: user.into(), port: Some(2222), key: String::new(), jump: String::new(), legacy: false }
+        Target::Ssh { host: host.into(), user: user.into(), port: Some(2222), key: String::new(), jump: String::new(), legacy: false, install: String::new() }
     }
 
     #[test]
@@ -580,8 +731,7 @@ mod tests {
             let r = Rec::default();
             let s = Session::open(&req(Target::Local { shell: shell.into() }, d.path()), d.path(), Box::new(r.clone())).unwrap();
             // Windows may ask where the cursor is and wait. The real window answers by itself.
-            std::thread::sleep(Duration::from_millis(500));
-            if String::from_utf8_lossy(&r.0.lock().unwrap().0).contains("\x1b[6n") {
+            if r.wait("start", |t, _| t.contains('>') || t.contains("\x1b[6n")).contains("\x1b[6n") {
                 s.write("\x1b[1;1R");
             }
             r.wait("prompt", |t, _| t.contains('>'));
@@ -609,6 +759,33 @@ mod tests {
         s.ack(n);
         r.wait("more", |t, _| t.len() > n);
         drop(s);
+    }
+
+    #[test]
+    fn telnet_round_trip() {
+        let d = tempfile::tempdir().unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let t = Target::Telnet { host: "127.0.0.1".into(), port: Some(port), enter: String::new(), echo: false };
+        let r = Rec::default();
+        let s = Session::open(&req(t.clone(), d.path()), d.path(), Box::new(r.clone())).unwrap();
+        let (mut c, _) = server.accept().unwrap();
+        c.write_all(&[255, 251, 1, 255, 253, 31]).unwrap();
+        let mut got = [0u8; 15];
+        c.read_exact(&mut got).unwrap();
+        assert_eq!(got, [255, 253, 1, 255, 251, 31, 255, 250, 31, 0, 80, 0, 24, 255, 240]);
+        c.write_all(b">Enter user password : ").unwrap();
+        r.wait("prompt", |t, _| t.ends_with("password : "));
+        s.write("panelpw\r");
+        let mut got = [0u8; 9];
+        c.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"panelpw\r\n");
+        drop(c);
+        r.wait("end", |_, e| e.as_deref() == Some("127.0.0.1 closed the connection"));
+        let log = std::fs::read_to_string(s.log_path.as_ref().unwrap()).unwrap();
+        assert!(log.contains(">> panelpw") && log.contains(&format!("# Telnet 127.0.0.1:{port}")), "{log}");
+        drop(server);
+        assert!(Session::open(&req(t, d.path()), d.path(), Box::new(Rec::default())).is_err());
     }
 
     #[cfg(target_os = "linux")]

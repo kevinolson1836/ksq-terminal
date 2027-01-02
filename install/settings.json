@@ -51,6 +51,56 @@
       "on": true
     }
   ],
+  "panelRules": [
+    {
+      "name": "Menus (so that the word Alarm in one is not red)",
+      "pattern": "^>[A-Za-z_]+(?:, ?[A-Za-z_]+)+[,?]",
+      "color": "white",
+      "on": true
+    },
+    {
+      "name": "Alarm, failed, trouble",
+      "pattern": "\\*(?:A\\d?|AC|F|T)\\*",
+      "color": "red",
+      "on": true
+    },
+    {
+      "name": "Hand, out of service, off",
+      "pattern": "\\*(?:HAND|ACK|ODSB|PDSB|P|O)\\*|-[O0]-",
+      "color": "yellow",
+      "on": true
+    },
+    {
+      "name": "Normal",
+      "pattern": "-N-",
+      "color": "green",
+      "on": true
+    },
+    {
+      "name": "Operator priority",
+      "pattern": "\\b(?:OPER|BN0?8)(?=\\s*$)",
+      "color": "magenta",
+      "on": true
+    },
+    {
+      "name": "Other priorities",
+      "pattern": "\\b(?:SMOKE|EMER|PDL|BN\\d{1,2})(?=\\s*$)",
+      "color": "yellow",
+      "on": true
+    },
+    {
+      "name": "Commanded",
+      "pattern": "\\bcommanded to .+$",
+      "color": "magenta",
+      "on": true
+    },
+    {
+      "name": "Released",
+      "pattern": "\\breleased\\b",
+      "color": "green",
+      "on": true
+    }
+  ],
   "keys": {
     "local": "Ctrl+L",
     "serial": "Ctrl+S",
@@ -58,6 +108,8 @@
     "palette": "Ctrl+Shift+P",
     "settings": "Ctrl+,",
     "close": "Ctrl+W",
+    "split": "Ctrl+Shift+S",
+    "unsplit": "Ctrl+Shift+X",
     "duplicate": "Ctrl+Shift+D",
     "nextTab": "Ctrl+ArrowRight",
     "prevTab": "Ctrl+ArrowLeft",
@@ -65,6 +117,8 @@
     "clear": "Ctrl+Shift+K",
     "sendCtrlL": "Ctrl+Shift+L",
     "openLog": "Ctrl+Shift+O",
+    "panel": "Ctrl+Shift+E",
+    "findSpeed": "Ctrl+Shift+U",
     "sidebar": "Ctrl+Shift+B",
     "bigger": "Ctrl+=",
     "smaller": "Ctrl+-",

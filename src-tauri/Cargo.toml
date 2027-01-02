@@ -25,6 +25,8 @@ regex = "1"
 chrono = "0.4"
 dirs = "6"
 ureq = "3"
+rust_xlsxwriter = "0.109"
+getrandom = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

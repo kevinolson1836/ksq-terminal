@@ -14,6 +14,7 @@ const ansi = (list: string): ITheme => {
 // background foreground cursor selection, then the 16 terminal colors
 export const THEMES: Theme[] = [
   { id: 'ksquare', name: 'K-Square', accent: '#0fbdaf', colors: ansi('1b1c20 dfe1e5 0fbdaf 2f4f50 2a2c32 f0716b 7cc77a e3b556 6ea8f2 c792e0 3cc4b8 cfd2d8 787d88 ff8f88 98dd95 f5cd78 90c0ff dbaef0 67ddd2 f7f8fa') },
+  { id: 'monokai', name: 'Monokai', accent: '#a6e22e', colors: ansi('272822 f8f8f2 f8f8f0 49483e 1e1f1c f92672 a6e22e e6db74 66d9ef ae81ff a1efe4 f8f8f2 75715e ff6b9d c3f05a fff09a 8fe5f7 c7a6ff c0f7ee ffffff') },
   { id: 'dracula', name: 'Dracula', accent: '#bd93f9', colors: ansi('282a36 f8f8f2 f8f8f2 44475a 21222c ff5555 50fa7b f1fa8c bd93f9 ff79c6 8be9fd f8f8f2 6272a4 ff6e6e 69ff94 ffffa5 d6acff ff92df a4ffff ffffff') },
   { id: 'tokyo', name: 'Tokyo Night', accent: '#7aa2f7', colors: ansi('1a1b26 c0caf5 c0caf5 33467c 15161e f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff a9b1d6 565f89 f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff c0caf5') },
   { id: 'gruvbox', name: 'Gruvbox', accent: '#fabd2f', colors: ansi('282828 ebdbb2 ebdbb2 504945 282828 cc241d 98971a d79921 458588 b16286 689d6a a89984 928374 fb4934 b8bb26 fabd2f 83a598 d3869b 8ec07c ebdbb2') },

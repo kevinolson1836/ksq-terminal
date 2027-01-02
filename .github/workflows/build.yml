@@ -19,8 +19,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults: { run: { shell: bash } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - name: Linux libraries
         if: runner.os == 'Linux'
@@ -48,7 +48,7 @@ jobs:
         shell: powershell
         run: |
           $s = Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','out' -PassThru
-          Start-Sleep 3
+          foreach ($i in 1..60) { try { Invoke-WebRequest http://127.0.0.1:8123/SHA256SUMS -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 } }
           $env:KSQ_BASE = 'http://127.0.0.1:8123'; $env:KSQ_SETTINGS = "$env:KSQ_BASE/settings.json"
           Get-Content -Raw install/install.ps1 | Invoke-Expression
           Stop-Process $s
@@ -57,10 +57,11 @@ jobs:
       - name: Try the installer script on macOS and Linux
         if: runner.os != 'Windows'
         run: |
-          python3 -m http.server 8123 --bind 127.0.0.1 --directory out & sleep 3
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory out &
+          curl -fsS --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8123/SHA256SUMS
           KSQ_BASE=http://127.0.0.1:8123 KSQ_SETTINGS=http://127.0.0.1:8123/settings.json sh install/install.sh
       - run: rm out/SHA256SUMS out/settings.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: '${{ runner.os }}', path: out }
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -68,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { path: out, merge-multiple: true }
       # A release published on the website makes the tag itself, so it may already be there.
       - run: |
