@@ -1,5 +1,5 @@
 import { invoke } from './backend';
-import { book, facts, fileName, progress, remove, saved, start, title, WANTED, type Checkout, type Info } from './checkout';
+import { book, facts, fileName, progress, remove, saved, start, title, wanted, WANTED, type Checkout, type Info } from './checkout';
 import { dialog, h, icon, toast } from './dom';
 import { parseList, statusColor, statusWords, type Check, type Override } from './panel';
 import type { Session } from './session';
@@ -122,6 +122,7 @@ export class Tools {
     for (const [k, e] of Object.entries(this.pages)) e.hidden = k !== this.page;
     if (this.page === 'overrides') this.drawOverrides();
     if (this.page === 'watch') this.drawWatch();
+    this.fill();
     if (this.page === 'checkout') { this.drawTitle(); this.drawReading(); }
     if (this.page === 'panel') this.drawPanel();
   }
@@ -158,6 +159,16 @@ export class Tools {
 
   // ---------------------------------------------------------------- checkout
 
+  /** Adds types and addresses that the panel has printed since. */
+  private fill() {
+    let any = false;
+    for (const c of this.checks) {
+      const d = this.p.defined.get(c.point.toLowerCase());
+      if (d && (d.kind !== c.kind || d.address !== c.address)) { c.kind = d.kind; c.address = d.address; any = true; }
+    }
+    if (any) { this.s.keep(); this.drawChecks(); }
+  }
+
   private top = h('div', { class: 'line which' });
   private drawTitle() {
     const c = this.s.checkout;
@@ -181,7 +192,7 @@ export class Tools {
     const rows = h('div', { class: 'list' }, ...list.map((x, i) => h('button', { class: `item pick${i === this.at ? ' on' : ''}`, onclick: () => { this.at = i; this.drawChecks(); } },
       h('span', { class: `mark ${x.result}`, 'aria-label': x.result || 'Not checked' }, x.result === 'pass' ? '✓' : x.result === 'fail' ? '✗' : ''), h('span', { class: 'point' }, x.point), h('small', {}, x.value))));
     this.checkBox.replaceChildren(this.top,
-      h('div', { class: 'now' }, h('span', { class: 'point' }, c.point), h('small', {}, c.description),
+      h('div', { class: 'now' }, h('span', { class: 'point' }, c.point), h('small', {}, [c.description, c.kind, c.address].filter(Boolean).join(' · ')),
         this.now,
         note,
         h('div', { class: 'line' }, h('button', { class: 'quiet pass', onclick: () => this.mark(c, 'pass') }, 'Pass'), h('button', { class: 'quiet fail', onclick: () => this.mark(c, 'fail') }, 'Fail'))),
@@ -248,7 +259,7 @@ export class Tools {
     this.panelBox.replaceChildren(
       found.length ? h('dl', { class: 'facts' }, ...found.flatMap(([k, v]) => [h('dt', {}, k), h('dd', { class: k === 'Battery' && !/^ok|good|normal/i.test(v) ? 'bad' : '' }, v)])) : h('p', { class: 'hint' }, 'The instance number shows here when you log on, and the rest when the panel prints these reports.'),
       h('p', { class: 'hint' }, 'Type the keys at the panel’s main menu. Each report is kept as it prints, and goes into the Excel file.'),
-      ...WANTED.map((w) => {
+      ...wanted(info).map((w) => {
         const i = info.find((x) => w.is.test(x.title));
         return i ? text(i) : h('div', { class: 'report' }, h('span', { class: 'mark' }), h('div', { class: 'what' }, h('span', {}, w.name), h('small', {}, w.has)), h('kbd', {}, w.keys));
       }), ...more.map(text));
@@ -257,7 +268,9 @@ export class Tools {
   private load() {
     const text = h('textarea', { class: 'mono', rows: 9, spellcheck: false, placeholder: 'BLD990.AHU01.SAT\nBLD990.AHU01.MAD', 'aria-label': 'Points, one on each line' });
     const problem = h('p', { class: 'problem', role: 'alert' });
-    const listed = this.p.listed;
+    // Points from a definition report count too, when that came instead of a log.
+    const logged = this.p.listed;
+    const listed = logged.length ? logged : [...this.p.defined.values()].map((d) => ({ point: d.point, description: '' }));
     const use = h('button', { type: 'button', class: 'quiet', disabled: !listed.length, onclick: () => {
       text.value = [text.value.trim(), ...listed.map((r) => `${r.point}\t${r.description}`)].filter(Boolean).join('\n');
       use.disabled = true;
@@ -272,7 +285,7 @@ export class Tools {
       d.close();
       this.changed();
     } }, h('h2', {}, 'Points to check'),
-      h('div', { class: 'field' }, use, h('small', {}, 'To list points, type P, L and a name or wildcard in the terminal first, like BLD990.AHU01*')),
+      h('div', { class: 'field' }, use, h('small', {}, 'To list points, type P, L and a name or wildcard in the terminal first, like BLD990.AHU01*. P, D, D, N does the same and adds each point’s type and address.')),
       h('label', { class: 'field' }, h('span', {}, 'Or paste a list'), text, h('small', {}, 'One on each line, or name and description columns from a spreadsheet')),
       problem,
       h('div', { class: 'buttons' }, h('span', { class: 'gap' }), h('button', { type: 'button', class: 'quiet', onclick: () => d.close() }, 'Cancel'), h('button', { type: 'submit', class: 'primary' }, 'Add points')));

@@ -4,12 +4,12 @@
  * Menu letters come from the menu that the panel prints, since menus differ with firmware and access level.
  */
 
-import { instanceOf, nodeName, reportTitle, withInfo, type Info } from './checkout';
+import { definitions, instanceOf, nodeName, reportTitle, withInfo, type Info } from './checkout';
 
 export interface Row { point: string; description: string; value: string; status: string; priority: string }
 export interface Override { point: string; value: string; slot?: number; at: number }
 export type Watched = Row & { history: number[]; changed: number }
-export interface Check { point: string; description: string; result: '' | 'pass' | 'fail'; value: string; status: string; priority: string; note: string; at: number }
+export interface Check { point: string; description: string; result: '' | 'pass' | 'fail'; value: string; status: string; priority: string; note: string; at: number; kind?: string; address?: string }
 
 const STATUS = String.raw`(?:[-*][A-Z0-9]{1,5}[-*])+`;
 const ROW = new RegExp(String.raw`^(.*?)\s+(${STATUS})\s+(NONE|PDL|EMER|SMOKE|OPER|BN\d{1,2})$`);
@@ -112,7 +112,7 @@ export class Report {
 }
 
 const NAMES: [RegExp, string][] = [
-  [/^\*ACK\*/, 'Acknowledged alarm'], [/^\*AC\*/, 'Alarm by command'], [/^\*A(\d?)\*/, 'Alarm'], [/^\*A\d?P\*/, 'Alarm, Proofing'], [/^\*F\*/, 'Failed'], [/^\*ODSB\*/, 'Alarm disabled by operator'],
+  [/^\*ACK\*/, 'Acknowledged alarm'], [/^\*AC\*/, 'Alarm by command'], [/^\*A(\d?)\*/, 'Alarm'], [/^\*A\d?P\*/, 'Alarm, Proofing'], [/^\*PF\*/, 'Proofing, Failed'], [/^\*F\*/, 'Failed'], [/^\*ODSB\*/, 'Alarm disabled by operator'],
   [/^\*PDSB\*/, 'Alarm disabled by program'], [/^\*P\*/, 'Proofing'], [/^\*HAND\*/, 'Hand'], [/^\*T\*/, 'Trouble'], [/^[-*][O0][-*]/, 'Out of service'], [/^-N-/, 'Normal'],
 ];
 /** "*A*-O-" as "Alarm, Out of service". A spreadsheet would take the codes for formulas. */
@@ -120,7 +120,7 @@ export function statusWords(code: string): string {
   return (code.match(/[-*][A-Z0-9]{1,5}[-*]/g) ?? []).map((c) => NAMES.find(([re]) => re.test(c))?.[1] ?? c.slice(1, -1)).join(', ');
 }
 export const statusColor = (code: string): string =>
-  /\*(A\d?P?|AC|F|T)\*/.test(code) ? 'red' : code === '-N-' || !code ? '' : 'yellow';
+  /\*(A\d?P?|AC|P?F|T)\*/.test(code) ? 'red' : code === '-N-' || !code ? '' : 'yellow';
 
 /** Points from a pasted list: one on each line, or name and description from two spreadsheet columns. */
 export function parseList(text: string): { point: string; description: string }[] {
@@ -160,6 +160,9 @@ export class Panel {
   /** Who the panel says it is. The number comes with the logon, and the name with its reports. */
   instance = '';
   name = '';
+  /** Type and address of each point, from point definition reports. */
+  defined = new Map<string, { point: string; kind: string; address: string }>();
+  private defining?: string[];
   /** The panel's reports about itself, since the logon. */
   info: Info[] = [];
   /** The points in the newest pass of the point monitor. */
@@ -222,6 +225,7 @@ export class Panel {
     this.name = '';
     this.info = [];
     this.seen.clear();
+    this.defined.clear();
     this.listed = [];
     this.watched = [];
     this.history.clear();
@@ -229,7 +233,16 @@ export class Panel {
 
   /** Keeps reports about the panel itself, from the title to "End of report". */
   private capture(l: string) {
-    if (/^\s*end of report/i.test(l) || /report cancell?ed/i.test(l)) return this.captured(/cancel/i.test(l));
+    if (/^\s*end of report/i.test(l) || /report cancell?ed/i.test(l)) {
+      if (this.defining) {
+        for (const d of definitions(this.defining)) this.defined.set(d.point.toLowerCase(), d);
+        this.defining = undefined;
+        this.changed();
+      }
+      return this.captured(/cancel/i.test(l));
+    }
+    if (/point display definition report/i.test(l)) this.defining = [];
+    else if (this.defining && this.defining.length < 100000) this.defining.push(l);
     const title = reportTitle(l);
     if (title) this.report = { title, at: Date.now(), lines: [] };
     else if (this.report && this.report.lines.length < 3000) this.report.lines.push(l);

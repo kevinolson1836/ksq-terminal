@@ -87,8 +87,10 @@ try:
     keys('c'.replace('c', 'l ~ ~') + ' q e s d q q q a n t l ~ q'); ok('the other reports too', until(lambda: len(q('details.report')) == 4), text('.tools'))
     js("document.querySelector('details.report').open=true"); shot('2-panel')
     keys('p l'); type_('BLD990.AHU01*' + E); seen('End of report')
+    keys('d d n'); type_('BLD990.AHU01*' + E); time.sleep(.3); type_(E); time.sleep(.3); type_(E); seen('DEFINITION'); time.sleep(.3)
     page('Checkout'); click('Add points', '.tools'); until(lambda: q('dialog textarea')); click('Use the last report', 'dialog'); click('Add points', 'dialog'); until(lambda: not q('dialog'))
     ok('the checkout has the panel name and number', 'MOD220-55 · 13933' in text('.which'), text('.which'))
+    ok('with each point\'s type and address', 'LAO · 13933 0 00 20' in text('.now'), text('.now'))
     click('Pass', '.tools'); until(lambda: '1 of 4' in text('.tools')); put('.now input', '=reads high, "check" wiring'); click('Fail', '.tools'); until(lambda: '2 of 4' in text('.tools')); shot('3-checkout')
     ok('the panel got only what was typed', received() == typed, (received(), typed))
     time.sleep(.6)
@@ -102,7 +104,7 @@ try:
     w = openpyxl.load_workbook(f[0]); a = w['Checkout']; rows = [[c.value for c in r] for r in a.iter_rows()]
     at = next(i for i, r in enumerate(rows) if r[0] == 'Point'); pts = rows[at + 1:]
     ok('with a page each for points, panel and FLN devices', w.sheetnames == ['Checkout', 'Panel info', 'FLN devices'], w.sheetnames)
-    ok('the points are right', [r[2] for r in pts] == ['Pass', 'Fail', 'Not checked', 'Not checked'] and pts[1][3] == 55.5 and pts[1][4] == 'DEG F' and pts[1][7] == '=reads high, "check" wiring' and a.cell(at + 3, 8).data_type == 's', pts)
+    ok('the points are right', [r[2:4] for r in pts][0] == ['LAO', '13933 0 00 20'] and [r[4] for r in pts] == ['Pass', 'Fail', 'Not checked', 'Not checked'] and pts[1][5] == 55.5 and pts[1][6] == 'DEG F' and pts[1][9] == '=reads high, "check" wiring' and a.cell(at + 3, 10).data_type == 's', pts)
     info = {r[0].value: r[1].value for r in w['Panel info'].iter_rows()}
     ok('the panel page has its settings', info.get('IP Address') == '10.0.2.2' and info.get('MAC Address') == '00:C0:E4:03:30:BD' and info.get('Fln Type') == 'MSTP' and info.get('Device Location') == 'Penthouse', info)
     ok('the FLN page has its devices', w['FLN devices']['A2'].value == 'BLD990.F2.Tec001' and w['FLN devices'].max_row == 3)

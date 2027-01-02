@@ -56,7 +56,7 @@ Open them with **Panel tools** at the top right, or Ctrl+Shift+E. They work the 
 - **Overrides** lists each point that you command, until you release it. Logging off with `B`, closing the tab or quitting asks first. It knows only what was commanded in that tab, and says so when the panel logs you off by itself.
 - **Watch** shows the panel's own point monitor with trends. Type `P`, `M`, `S` to start it, and `P`, `M`, `A` to add a point to it.
 - **Checkout** works down a list of points and records pass or fail with the newest value that the panel printed. Keep the point monitor running, or log each point yourself. It is saved as you go, and opens again when you log on to a panel with the same instance number. **Save as Excel** makes a file like `Checkout_MOD220-55_13778_2027-01-01.xlsx`.
-- **Panel** lists the reports to print, such as `S`, `H`, `F`, `D`, and keeps them as you do. They fill in the name, IP, MAC, firmware and FLN settings, and get their own page in the Excel file.
+- **Panel** lists the reports to print, such as `S`, `H`, `F`, `D`, and keeps them as you do. They fill in the name, IP, MAC, firmware and FLN settings, and get their own page in the Excel file. A point definition report (`P`, `D`, `D`, `N`) adds the type and address of each point to the checkout.
 - **Pasting** at a menu is held back, since every letter there is a command. At a question it works as usual.
 - **Find speed** goes to the next common speed each time you press Enter, and stops once the answer is readable.
 - Status and priority codes are colored by their own rules, under Settings > Color rules > Field panels.

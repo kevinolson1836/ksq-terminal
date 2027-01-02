@@ -75,7 +75,8 @@ export class FakePanel {
       'BLD990.F2.Tec001 (Auditorium Fans)  2021 -N- 1 002 -N-', 'BLD990.F2.Tec002 (Hallway (N) Fans)    2021 *F* 1 009 *F*'], () => this.application())) }) }) }); }
   private top() { this.menu(TOP, { S: () => this.system(), A: () => this.application(), P: () => this.point(), B: () => this.ask('Are you sure (Y/N) : ', (v) => (/^y/i.test(v) ? this.hello() : this.top())) }); }
   private point() { this.menu(POINT, {
-    L: () => this.ask('Point name : ', (v) => this.log(v)), C: () => this.command(), O: () => this.operation(), M: () => this.monitor(), Q: () => this.top(),
+    L: () => this.ask('Point name : ', (v) => this.log(v)), C: () => this.command(), O: () => this.operation(), M: () => this.monitor(), D: () => this.menu('Value, Total, Priorityarray, Definition, Unresolvedname', { D: () => this.menu('Name, Address', { N: () => this.ask('Point name : ', (v) => this.ask('Field panel : ', () => this.ask('Here, Printer : ', () => this.report('POINT DISPLAY DEFINITION REPORT',
+      this.find(v).flatMap((p, i) => [`Point system name             : ${p.name}`, `Point type                    : ${p.unit ? 'LAI' : 'LAO'}`, `Point address                 : ${this.instance} 0 00 ${20 + i}`, '']), () => this.point())))) }) }), Q: () => this.top(),
   }); }
   private find(v: string) { const re = new RegExp(`^${v.replace(/[.]/g, '\\.').replace(/\*/g, '.*') || '.*'}$`, 'i'); return this.points.filter((p) => re.test(p.name)); }
 

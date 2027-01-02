@@ -24,15 +24,36 @@ export const WANTED = [
   { name: 'Field panel log', keys: 'S, H, F, L', has: 'panels on the network', is: /^field panel log report/i },
   { name: 'FLN devices', keys: 'A, N, T, L', has: 'TECs and their addresses', is: /^tec log report/i },
   { name: 'MS/TP devices', keys: 'A, N, M, L', has: 'devices on the MS/TP FLN', is: /^ms-?\/?tp.*report/i },
+  { name: 'Node names', keys: 'S, H, N, D', has: 'panel names and BACnet addresses', is: /^node name table report/i },
 ];
+/** What is still worth printing. A panel has TECs or MS/TP devices on its FLN, not both. */
+export function wanted(info: Info[]) {
+  const fln = fact(info, /^fln type$/i);
+  return WANTED.filter((w) => info.some((i) => w.is.test(i.title)) || !((w.name === 'MS/TP devices' && /^p1$/i.test(fln)) || (w.name === 'FLN devices' && /^ms/i.test(fln))));
+}
 const order = (t: string) => { const i = WANTED.findIndex((w) => w.is.test(t)); return i < 0 ? WANTED.length : i; };
 
 /** A report's title without the date and time around it, or nothing when it isn't about the panel itself. */
 export function reportTitle(line: string): string | undefined {
-  const t = line.replace(/\b\d{1,2}[/-]\d{1,2}[/-]\d{4}\b/g, '').replace(/\b\d{1,2}:\d\d(?::\d\d)?\s*(?:[ap]m)?\b/gi, '').replace(/\b(SUN|MON|TUE|WED|THU|FRI|SAT)\b/g, '').replace(/\s+/g, ' ').trim();
-  if (!/\breport$/i.test(t) || t.length > 60 || /^end of/i.test(t) || /[:?>]/.test(t)) return undefined;
-  if (/\b(point|trend|alarm|ppcl|schedule|totali[sz]|calendar|event|message|user|state text)/i.test(t)) return undefined;
+  // Every report starts like "01/01/2027 FRI    DB File Report    20:22". Not all of them have "report" in the title.
+  const framed = line.match(/^\s*\d\d\/\d\d\/\d{4}\s+[A-Z]{3}\s+(\S.*?)\s+\d\d:\d\d\s*$/)?.[1];
+  const t = (framed ?? line).replace(/\s+/g, ' ').trim();
+  if ((!framed && !/\breport$/i.test(t)) || t.length > 60 || /^end of/i.test(t) || /[:?>]/.test(t)) return undefined;
+  if (/^point\b|\b(trend|alarm|ppcl|schedule|totali[sz]|calendar|event|message|user|state text)/i.test(t)) return undefined;
   return t;
+}
+
+/** Type and address of each point in a point definition report. */
+export function definitions(lines: string[]): { point: string; kind: string; address: string }[] {
+  const out: { point: string; kind: string; address: string }[] = [];
+  for (const l of lines) {
+    const m = l.match(/^\s*(Point system name|Point type|Point address)\s*:\s*(.*?)\s*$/i);
+    if (!m) continue;
+    const label = m[1].toLowerCase();
+    if (label === 'point system name') out.push({ point: m[2], kind: '', address: '' });
+    else if (out.length) out[out.length - 1][label === 'point type' ? 'kind' : 'address'] = m[2].replace(/\s+/g, ' ');
+  }
+  return out.filter((d) => d.point);
 }
 
 const tidy = (v: string) => v.trim().replace(/\b\d{1,3}\. *\d{1,3}\. *\d{1,3}\. *\d{1,3}\b/g, (ip) => ip.replace(/ /g, ''));
@@ -68,7 +89,7 @@ export const instanceOf = (info: Info[]) => fact(info, /^device instance number$
 
 export const facts = (info: Info[]): [string, string][] => ([
   ['IP address', /^ip address$/i], ['Netmask', /^netmask$/i], ['Gateway', /^gateway address$/i], ['MAC address', /^mac address$/i], ['Firmware', /^firmware revision$/i],
-  ['Site', /^site name$/i], ['BLN', /^bln name$/i], ['Location', /^device location$/i], ['FLN type', /^fln type$/i], ['FLN baud rate', /^((mstp fln|fln1) baud rate|fln #1)$/i], ['MS/TP ALN baud rate', /^mstp aln baud rate$/i], ['Battery', /^battery status$/i], ['Link', /^link status$/i],
+  ['Site', /^site name$/i], ['BLN', /^bln name$/i], ['Location', /^device location$/i], ['FLN type', /^fln type$/i], ['FLN baud rate', /^((mstp fln|fln1) baud rate|fln #1)$/i], ['MS/TP ALN baud rate', /^mstp aln baud rate$/i], ['Battery', /^battery status$/i], ['Link', /^link status$/i], ['Last backup', /^last saved$/i], ['Autosave', /^autosave$/i],
 ] as [string, RegExp][]).map(([n, re]) => [n, fact(info, re)] as [string, string]).filter(([, v]) => v);
 
 /** FLN devices as table rows, with the column names first. Lines in an unknown form are kept whole. */
@@ -106,7 +127,7 @@ export function book(c: Checkout) {
       const n = p.value.match(/^(-?\d+(?:\.\d+)?)(?:\s+(.+))?$/);
       return {
         point: p.point, description: p.description, result: p.result === 'pass' ? 'Pass' : p.result === 'fail' ? 'Fail' : 'Not checked', value: n ? n[1] : p.value, units: n?.[2] ?? '',
-        status: statusWords(p.status), priority: p.priority, note: p.note, at: p.at ? local(p.at) : '',
+        status: statusWords(p.status), priority: p.priority, note: p.note, at: p.at ? local(p.at) : '', kind: p.kind ?? '', address: p.address ?? '',
       };
     }),
     info: [

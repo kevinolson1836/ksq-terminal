@@ -1,6 +1,6 @@
 /** What a real PXC printed (firmware 3.2.4, BACnet), with the names and addresses changed. */
 import { describe, expect, it } from 'vitest';
-import { devices, facts, infoRows } from '../src/checkout';
+import { book, devices, facts, infoRows, reportTitle, start, wanted } from '../src/checkout';
 import { PANEL_RULES, readSettings } from '../src/config';
 import { compile, match } from '../src/highlight';
 import { Panel, statusColor, statusWords } from '../src/panel';
@@ -71,7 +71,7 @@ ${MENU}`);
     expect(p.listed.map((r) => [r.point, r.description, r.value, r.status, r.priority])).toEqual([
       ['!PXC01:Address', '', '7001', '-N-', 'NONE'], ['test.ao', 'test analog out', '100.0 PCT', '-N-', 'BN08'], ['test.failed', 'failed test', 'ON', '*A3P*', 'BN15'],
       ['test.bare', '', '72.5 DEG F', '*PF*', 'NONE'], ['a.very.long.system.name.for.a.point', 'and a long one', '55.0 PCT', '-N-', 'NONE']]);
-    expect([statusWords('*A3P*'), statusColor('*A3P*'), statusWords('*PF*')]).toEqual(['Alarm, Proofing', 'red', 'PF']);
+    expect([statusWords('*A3P*'), statusColor('*A3P*'), statusWords('*PF*'), statusColor('*PF*')]).toEqual(['Alarm, Proofing', 'red', 'Proofing, Failed', 'red']);
   });
   it('follows commands and releases in dashed fields, where a blank priority is 8', () => {
     const p = new Panel(() => {});
@@ -113,6 +113,25 @@ ${MENU}`);
     expect(off).toBe(1);
     feed(p, 'T\n>Display? D\nField panel 7002 19:46:32 01-01-2027 FRI\n');
     expect(p.instance).toBe('7002');
+  });
+  it('takes types and addresses from point definitions', () => {
+    const p = new Panel(() => {});
+    const def = (n: string, t: string, a: string) => `Point system name             : ${n}                                    \nInstance Number               : 0 (BAC_7001_AO_0)\nPoint name                    : ${n}\nPoint type                    : ${t}\nPoint address                 : ${a}\n   HOA switch number          : Not defined\n`;
+    feed(p, `\n01/01/2027 FRI            POINT DISPLAY DEFINITION REPORT                 20:19\n${RULE}\nSearch for <*:>\nField panel name <7001>\n\n${def('test.ao', 'LAO', '7001 0 00 20')}\n${def('Test.Failed', 'L2SL', '7001 0 00 21')}\n\nEnd of report\n${MENU}`);
+    expect([...p.defined.values()]).toEqual([{ point: 'test.ao', kind: 'LAO', address: '7001 0 00 20' }, { point: 'Test.Failed', kind: 'L2SL', address: '7001 0 00 21' }]);
+    expect(p.info).toHaveLength(0);
+    const c = start('x');
+    c.points.push({ point: 'test.ao', description: '', result: '', value: '', status: '', priority: '', note: '', at: 0, kind: 'LAO', address: '7001 0 00 20' });
+    expect(book(c).points[0]).toMatchObject({ kind: 'LAO', address: '7001 0 00 20' });
+  });
+  it('keeps its other reports, whatever their titles', () => {
+    const head = (t: string) => `01/01/2027 FRI                    ${t}                          20:22`;
+    for (const t of ['DB File Report', 'Drives List', 'HOA Switch to Local Point Mapping', 'NODE NAME TABLE REPORT', 'SYSTEM DESTINATIONS REPORT PRINTER REPORT']) expect(reportTitle(head(t))).toBe(t);
+    for (const t of ['POINT PRIORITY ARRAY REPORT', 'POINT MONITOR REPORT', 'TREND LOG REPORT']) expect(reportTitle(head(t))).toBeUndefined();
+    const p = new Panel(() => {});
+    feed(p, `${LOGON}${head('NODE NAME TABLE REPORT')}\n${RULE}\n <"0" to "4194302">\n\n Field panel                              BACnet MAC Address\n${RULE}\n\n  <BACBLN>\n    <SITE1>\n>7001    PXC01                        0 10.0.97.37.186.192          \n\nEnd of report\n${CONFIG}${MENU}`);
+    expect(infoRows(p.info[0].lines).at(-1)).toEqual(['7001 (this panel)', 'PXC01', '0 10.0.97.37.186.192']);
+    expect(wanted(p.info).map((w) => w.name)).not.toContain('MS/TP devices');
   });
   it('knows menus with digits or without Quit', () => {
     const p = new Panel(() => {});
