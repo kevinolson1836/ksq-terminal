@@ -5,18 +5,20 @@ import './styles.css';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke, type Port, type State, type Target } from './backend';
 import { ACTIONS, address, applyShared, newId, readHosts, readSettings, type Action, type Host, type Settings } from './config';
+import { flush, loadSaved } from './checkout';
 import { dialog, h, icon, logo, toast } from './dom';
 import { hostDialog } from './hostdialog';
 import { actionFor, combo, showKey } from './keys';
 import { logsDialog } from './logsdialog';
 import { menu, menuOpen } from './menu';
-import { leaveDialog, Tools } from './paneltools';
+import { checkoutsDialog, leaveDialog, Tools } from './paneltools';
 import { parseQuick } from './quickadd';
 import { Session, type Hooks } from './session';
 import { settingsDialog } from './settingsdialog';
 import { theme } from './themes';
 
 const state = await invoke<State>('get_state');
+const checkoutNotices = await loadSaved().catch((e) => [String(e)]);
 let settings = readSettings(state.settings);
 const before = settings;
 // The installer leaves new shared settings here, and they apply at the next start.
@@ -97,6 +99,7 @@ const hooks: Hooks = {
   changed: () => { drawTabs(); drawHeads(); drawStatus(); drawTools(); },
   finished: (s) => closeTab(s),
   leaving: (s, go) => leaveDialog(s, 'Log off anyway', go, () => active?.term.focus()),
+  choose: (s) => toast(`Several saved checkouts fit panel ${s.panel!.instance}`, { action: 'Choose', run: () => checkoutsDialog(s) }),
   unreadable: (s) => toast(`${s.name} is sending unreadable text, so the speed may be wrong`, { bad: true, action: 'Find the speed', run: () => void findSpeed(s) }),
 };
 
@@ -297,7 +300,7 @@ function drawTools() {
   toolbox.hidden = !on;
   if (on) {
     let t = tools.get(s);
-    if (!t) tools.set(s, (t = new Tools(s)));
+    if (!t) tools.set(s, (t = new Tools(s, () => run('panel'))));
     if (toolbox.firstChild !== t.el) toolbox.replaceChildren(t.el);
     t.update();
   }
@@ -533,7 +536,7 @@ function idOf(t: Session) {
 let drawn = '';
 function drawTabs() {
   // A redraw in the middle of a click would swallow it, so this happens only when a tab has changed.
-  const now = JSON.stringify([settings.keys.local, settings.keys.split, !!active, ...units().map((g) => [g.items.includes(active!), ...g.items.map((t) => [idOf(t), t.name, t.title, t.status, t.unread])])]);
+  const now = JSON.stringify([settings.keys.local, settings.keys.split, settings.keys.panel, !!active, !!active?.panel, active?.tools, ...units().map((g) => [g.items.includes(active!), ...g.items.map((t) => [idOf(t), t.name, t.title, t.status, t.unread])])]);
   document.title = active ? `${active.name} - K-Square Terminal` : 'K-Square Terminal';
   if (now === drawn) return;
   drawn = now;
@@ -551,6 +554,7 @@ function drawTabs() {
     }),
     h('button', { class: 'icon-button new-tab', title: `New local terminal (${showKey(settings.keys.local)})`, 'aria-label': 'New local terminal', onclick: openLocal }, icon('plus')),
     active ? h('button', { class: 'icon-button', title: `${ACTIONS.split[0]} (${showKey(settings.keys.split)})`, 'aria-label': ACTIONS.split[0], onclick: () => run('split') }, icon('split')) : '',
+    active?.panel ? h('button', { class: 'tools-button', 'aria-pressed': String(active.tools), title: `Overrides, live watch, checkout and panel settings (${showKey(settings.keys.panel)})`, onclick: () => run('panel') }, icon('panel'), 'Panel tools') : '',
   );
   tabbar.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -568,8 +572,7 @@ function drawStatus() {
     h('span', { class: `state ${s.status}` }, words[s.status]),
     h('span', { class: 'where' }, where),
     h('span', { class: 'gap' }),
-    s.panel && h('button', { class: `log${s.panel.overrides.length ? ' over' : s.panel.found ? ' on' : ''}`, 'aria-pressed': String(s.tools), title: `Overrides, live watch and checkout (${showKey(settings.keys.panel)})`, onclick: () => run('panel') },
-      s.panel.overrides.length ? `${s.panel.overrides.length} overridden` : 'Panel tools') || '',
+    s.panel?.overrides.length && h('button', { class: 'log over', title: 'Points that you commanded and have not released', onclick: () => { s.tools = true; drawTools(); drawTabs(); tools.get(s)!.go('overrides'); } }, `${s.panel.overrides.length} overridden`) || '',
     t.type === 'serial' && h('button', { class: 'log', disabled: s.finding, title: `Steps through the common speeds as you press Enter (${showKey(settings.keys.findSpeed)})`, onclick: () => run('findSpeed') }, 'Find speed') || '',
     t.type === 'serial' && h('label', {}, 'Speed ', h('select', { 'aria-label': 'Speed', onchange: (e: Event) => { void s.setBaud(Number((e.target as HTMLSelectElement).value)); s.term.focus(); } },
       ...[...new Set([...BAUDS, t.baud])].sort((a, b) => a - b).map((b) => h('option', { value: String(b), selected: b === t.baud }, String(b))))) || '',
@@ -672,7 +675,7 @@ const actions: Record<Action, () => void> = {
   clear: () => active?.clear(),
   sendCtrlL: () => active?.type('\x0c'),
   openLog: () => { if (active?.log) showPath(active.log); else toast("This session isn't being logged"); },
-  panel: () => { if (!active?.panel) return toast('The panel tools work in serial and telnet sessions'); active.tools = !active.tools; drawTools(); drawStatus(); if (!active.tools) active.term.focus(); },
+  panel: () => { if (!active?.panel) return toast('The panel tools work in serial and telnet sessions'); active.tools = !active.tools; drawTools(); drawTabs(); if (!active.tools) active.term.focus(); },
   findSpeed: () => { if (active) void findSpeed(active); },
   sidebar: () => { app.classList.toggle('no-side'); active?.resize(); },
   bigger: () => size(settings.fontSize + 1),
@@ -708,17 +711,17 @@ window.addEventListener('drop', (e) => e.preventDefault());
 
 /** Closing the window also disconnects, so it gets the same reminder, one panel at a time. */
 const agreed = new WeakSet<Session>();
-void getCurrentWindow().onCloseRequested((e) => {
+void getCurrentWindow().onCloseRequested(async (e) => {
   const s = tabs.find((t) => t.panel?.overrides.length && !agreed.has(t));
   tabs.forEach((t) => t.savePanel());
-  if (!s) return;
+  if (!s) { await flush(); return; }
   e.preventDefault();
   if (document.querySelector('dialog[open]')) return;
   activate(s);
   leaveDialog(s, 'Quit anyway', () => {
     agreed.add(s);
     if (tabs.some((t) => t.panel?.overrides.length && !agreed.has(t))) toast('Another panel has points overridden too. Close the window again to see it.');
-    else void getCurrentWindow().destroy();
+    else void flush().then(() => getCurrentWindow().destroy());
   }, () => active?.term.focus());
 });
 
@@ -735,7 +738,7 @@ if (state.incoming) {
   void saveSettings();
   toast('New settings installed', { action: 'Undo', run: () => change(before) });
 }
-state.notices.forEach((n) => toast(n, { bad: true }));
+[...state.notices, ...checkoutNotices].forEach((n) => toast(n, { bad: true }));
 void refreshPorts();
 window.addEventListener('focus', () => void refreshPorts());
 setInterval(() => { if (document.hasFocus()) void refreshPorts(); }, 4000);

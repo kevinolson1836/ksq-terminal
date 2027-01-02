@@ -37,11 +37,38 @@ export class FakePanel {
 
   hello() { this.menu('Time, Message, Cancel, Hello', { H: () => this.ask('Enter user initials : ', () => this.ask('Enter user password : ', (p) => {
     if (p !== 'panel') { this.say('Logon failed'); return this.hello(); }
-    this.say('14:20:04 07/09/2008 WED Logged on successfully Field panel <13933>');
+    this.say(`14:20:04 07/09/2008 WED Logged on successfully Field panel <${this.instance}>`);
     this.say('User: <KSQ> <Technician>');
     this.top();
   }, true)) }); }
-  private top() { this.menu(TOP, { P: () => this.point(), B: () => this.ask('Are you sure (Y/N) : ', (v) => (/^y/i.test(v) ? this.hello() : this.top())) }); }
+  node = 'MOD220-55';
+  instance = 13933;
+  private report(title: string, lines: string[], then: () => void) {
+    this.say(`01/03/2009 SAT      ${title}      00:55`);
+    for (const l of lines) this.say(l);
+    this.say('End of report');
+    then();
+  }
+  private names() { return [`Node name : ${this.node}`, 'Site name : SCHOOL', 'BLN name : BLN1']; }
+  private ip() { return ['DNS Suffix :', 'DHCP : Disabled', 'IP Address : 10. 0. 2. 2', 'Netmask : 255.255.255. 0', 'Gateway Address : 10. 0. 2.250']; }
+  private device() { return ['BACnet Device Settings', `Device Instance Number : ${this.instance}`, 'Device Location : Penthouse', 'Device Description : BACnet PXC-Modular', 'COV Poll Rate (sec) : 30']; }
+  private system() { this.menu('Diagnostics, Users, dSt, Bacnet, Error_msgs, Hardware, Text, Quit', { Q: () => this.top(), H: () => this.hardware() }); }
+  private hardware() { this.menu('Fieldpanels, Ethernet, nodeNametable, Disks, Reportprinter,\r\n Licensemanager, Quit', { Q: () => this.system(), F: () => this.fieldpanels(), E: () => this.ethernet() }); }
+  private fieldpanels() { this.menu('Log, Display, Add, dElete, Modify, Config, Filesys, Quit', {
+    Q: () => this.hardware(),
+    L: () => this.ask('First field panel : ', () => this.ask('Last field panel : ', () => this.report('FIELD PANEL LOG REPORT',
+      ['Field panel     State', '-'.repeat(40), '<BLN>', `> ${this.instance} OK Online Ready`, '  13934 OK Online Ready'], () => this.fieldpanels()))),
+    D: () => this.ask('Here, Printer : H', () => this.ask('Field panel : ', (v) => this.report('FIELD PANEL CONFIGURATION REPORT',
+      [`Field panel address : ${v || this.instance}`, 'Firmware revision : B6E1265 EX36 V3.4 BACnet 4.3g', 'Battery status : OK', ...this.names(), ...this.ip(), 'MAC Address : 00:C0:E4:03:30:BD', 'Link Status : Up',
+        ...this.device().map((l) => (v && /Instance/.test(l) ? `Device Instance Number : ${v}` : l)), 'FLN Settings', 'Fln Type : MSTP', 'MSTP FLN Baud Rate : 19200 bps'], () => this.fieldpanels()))),
+  }); }
+  private ethernet() { this.menu('ipSettings, Bbmd, sNmp, Telnet, Webserver, Quit', { Q: () => this.hardware(), S: () => this.menu('Display, Modify, Quit', {
+    Q: () => this.ethernet(), D: () => this.report('Ethernet Setup Report', ['Apogee Names', ...this.names(), 'IP Settings', ...this.ip(), ...this.device()], () => this.ethernet()),
+  }) }); }
+  private application() { this.menu('Ppcl, flNdevice, Schedule, Quit', { Q: () => this.top(), N: () => this.menu('Tec, Uc, Quit', { Q: () => this.application(), T: () => this.menu('Log, Display, Quit', {
+    Q: () => this.application(), L: () => this.ask('TEC name : ', () => this.report('TEC LOG REPORT', ['TEC Name (Description)   Application   Address   Status',
+      'BLD990.F2.Tec001 (Auditorium Fans)  2021 -N- 1 002 -N-', 'BLD990.F2.Tec002 (Hallway (N) Fans)    2021 *F* 1 009 *F*'], () => this.application())) }) }) }); }
+  private top() { this.menu(TOP, { S: () => this.system(), A: () => this.application(), P: () => this.point(), B: () => this.ask('Are you sure (Y/N) : ', (v) => (/^y/i.test(v) ? this.hello() : this.top())) }); }
   private point() { this.menu(POINT, {
     L: () => this.ask('Point name : ', (v) => this.log(v)), C: () => this.command(), O: () => this.operation(), M: () => this.monitor(), Q: () => this.top(),
   }); }
@@ -122,11 +149,15 @@ export class FakePanel {
 if (process.argv[1]?.endsWith('fakepanel.ts')) {
   const [where, baud, appSide] = process.argv.slice(2);
   const note = (p: FakePanel) => () => { if (process.env.STATE) fs.writeFileSync(process.env.STATE, JSON.stringify({ slots: p.points.map((x) => [x.name, [...x.slots]]), received: p.received })); };
+  let visits = 0;
   if (/^\d+$/.test(where)) {
     net.createServer((c) => {
+      visits++;
       c.on('error', () => {});
       c.write(Buffer.from([255, 251, 1, 255, 251, 3]));
       const p = new FakePanel((s) => c.write(s, 'latin1'));
+      // SWAP makes the second visitor meet another panel, as when the cable is moved.
+      if (process.env.SWAP === String(visits)) { p.instance = 20001; p.node = 'PXC-OTHER'; }
       c.on('close', () => p.end());
       c.on('data', (d) => { p.input(strip(d)); note(p)(); });
     }).listen(Number(where), '127.0.0.1', () => console.log('ready'));

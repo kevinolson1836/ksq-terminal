@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { PANEL_RULES } from '../src/config';
 import { compile, match } from '../src/highlight';
-import { csv, Panel, parseList, readable, Reader, Report, statusWords } from '../src/panel';
+import { Panel, parseList, readable, Reader, Report, statusWords } from '../src/panel';
 import { parseQuick } from '../src/quickadd';
+import { book, devices, facts, fileName, infoRows, matching, reportTitle, start } from '../src/checkout';
 import { FakePanel } from './fakepanel';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -50,7 +51,6 @@ describe('reading a panel', () => {
   });
   it('lists, spreadsheets and speeds', () => {
     expect(parseList('Point name,Description\r\nA.B,Fan\n\n"C.D"\tPump\nA.B\nE')).toEqual([{ point: 'A.B', description: 'Fan' }, { point: 'C.D', description: 'Pump' }, { point: 'E', description: '' }]);
-    expect(csv([['a', '-N-', '-4.5', '=1', 'x "y", z']])).toBe('\ufeffa,\'-N-,-4.5,\'=1,"x ""y"", z"\r\n');
     const b = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
     expect(readable(b('\r\n>Point, Application'))).toBe(1);
     expect(readable(b('\xf8\x80\x00\xfe~x'))).toBeLessThan(0.5);
@@ -101,5 +101,53 @@ describe('with a panel', () => {
     for (const v of ['70.0', '71.5']) p.feed(`\x1b[2J\x1b[H12:22pm 09/15/2008 MON\x1b[2;1HA.B (ROOM) ${v} DEG F -N- NONE\x1b[3;1HDelaying...`);
     expect(p.watched[0].history).toEqual([70, 71.5]);
     p.stop();
+  });
+});
+
+describe('panel information', () => {
+  it('knows which titles are about the panel', () => {
+    expect(reportTitle('01/03/2009 SAT FIELD PANEL CONFIGURATION REPORT 00:55')).toBe('FIELD PANEL CONFIGURATION REPORT');
+    expect(reportTitle('Ethernet Setup Report')).toBe('Ethernet Setup Report');
+    for (const t of ['07/09/2008 WED  POINT LOG REPORT  14:22', 'End of report', 'Report cancelled', 'TREND REPORT', 'Battery report : OK']) expect(reportTitle(t)).toBeUndefined();
+  });
+  it('splits report lines', () => {
+    expect(infoRows(['FLN Settings', '-----', 'IP Address : 10. 0. 2. 2', 'DNS Suffix :', 'MAC Address : 00:C0:E4:03:30:BD', '> 13933 OK Online Ready', 'Field panel     State', '(a long note that is not a heading, as it goes on and on)']))
+      .toEqual([['FLN Settings'], ['IP Address', '10.0.2.2'], ['DNS Suffix', ''], ['MAC Address', '00:C0:E4:03:30:BD'], ['13933 (this panel)', 'OK', 'Online Ready'], ['Field panel', 'State'], ['(a long note that is not a heading, as it goes on and on)', '']]);
+  });
+  it('is picked up from the logon and the reports that are typed', async () => {
+    const b = bench();
+    let logons = 0;
+    const p = new Panel(() => {}, { logon: () => logons++ });
+    const f = new FakePanel((s) => p.feed(s));
+    for (const c of 'HKO\rpanel\r') f.input(c);
+    expect([p.instance, p.name, logons]).toEqual(['13933', '', 1]);
+    for (const c of 'SHFD\r\rL\r\rQESDQQQANTL\r') f.input(c);
+    expect(p.name).toBe('MOD220-55');
+    expect(p.info.map((i) => i.title)).toEqual(['FIELD PANEL CONFIGURATION REPORT', 'FIELD PANEL LOG REPORT', 'Ethernet Setup Report', 'TEC LOG REPORT']);
+    expect(Object.fromEntries(facts(p.info))).toMatchObject({ 'IP address': '10.0.2.2', 'MAC address': '00:C0:E4:03:30:BD', 'FLN baud rate': '19200 bps', Location: 'Penthouse' });
+    expect(devices(p.info).slice(1)).toEqual([['BLD990.F2.Tec001', 'Auditorium Fans', '2021', 'Normal', '1 002', 'Normal'], ['BLD990.F2.Tec002', 'Hallway (N) Fans', '2021', 'Failed', '1 009', 'Failed']]);
+    b.end();
+  });
+  it('leaves out the settings of another panel, and forgets a panel when the next one logs on', () => {
+    const other: string[] = [];
+    const p = new Panel(() => {}, { other: (n) => other.push(n) });
+    const f = new FakePanel((s) => p.feed(s));
+    for (const c of 'HKO\rpanel\rSHFD\r13934\r') f.input(c);
+    expect([other, p.info.length]).toEqual([['13934'], 0]);
+    for (const c of 'D\r\r') f.input(c);
+    expect(p.info).toHaveLength(1);
+    p.feed('\r\n14:20:04 07/09/2008 WED Logged on successfully Field panel\r\n<555>\r\n');
+    expect([p.instance, p.name, p.info.length]).toEqual(['555', '', 0]);
+  });
+  it('names the file, fills the book and finds the right checkout', () => {
+    const c = start('COM4', 'MOD220 / 55', '13778');
+    c.points.push({ point: 'A', description: '', result: 'pass', value: '-4.50 DEG F', status: '-N-', priority: 'NONE', note: '', at: c.started }, { point: 'B', description: '', result: '', value: 'ON', status: '', priority: '', note: '', at: 0 });
+    expect(fileName(c, new Date(2027, 0, 1, 23).getTime())).toBe('Checkout_MOD220_55_13778_2027-01-01.xlsx');
+    expect(fileName(start('COM4'), new Date(2027, 0, 1).getTime())).toBe('Checkout_COM4_2027-01-01.xlsx');
+    expect(book(c).points.map((p) => [p.result, p.value, p.units])).toEqual([['Pass', '-4.50', 'DEG F'], ['Not checked', 'ON', '']]);
+    const d = { ...start('x', 'OTHER', '13778') };
+    expect(matching('13778', '', [c, d])).toHaveLength(2);
+    expect(matching('13778', 'other', [c, d])).toEqual([d]);
+    expect(matching('', '', [c, d])).toEqual([]);
   });
 });

@@ -1,5 +1,5 @@
 """Drives the real app against the pretend panel: needs Linux, Xvfb, tauri-driver, WebKitWebDriver, socat, xdotool, python-xlib and node."""
-import csv, glob, json, os, shutil, subprocess, sys, time
+import glob, json, os, shutil, subprocess, sys, time
 from selenium import webdriver
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.keys import Keys
@@ -102,9 +102,6 @@ try:
     click('Pass', '.tools'); ok('pass records the value', until(lambda: '1 of 4' in text('.tools')), text('.tools'))
     put('.now input', 'Sensor reads high, "check" wiring'); click('Fail', '.tools')
     ok('fail too', until(lambda: '2 of 4' in text('.tools') and '1 failed' in text('.tools')), text('.tools')); shot('5-checkout')
-    click('Save CSV', '.tools'); f = until(lambda: glob.glob(OUT + '/checkout_*.csv'))
-    rows = list(csv.reader(open(f[0], encoding='utf-8-sig'))) if f else []
-    ok('the CSV is right', len(rows) == 5 and rows[1][2:6] == ['Pass', '7.0', 'Normal', 'OPER'] and rows[2][2] == 'Fail' and rows[2][6] == 'Sensor reads high, "check" wiring' and rows[3][2] == 'Not checked', rows)
     js("document.querySelector('.pane.shown textarea').focus()"); time.sleep(5)
     ok('the panel got only what was typed', received() == typed, (received(), typed))
     type_('#'); click('Watch', '.tools-nav'); ok('stopping it is noticed', until(lambda: 'stopped' in text('.tools')), text('.tools'))

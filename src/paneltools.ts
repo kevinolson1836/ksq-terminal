@@ -1,6 +1,7 @@
 import { invoke } from './backend';
+import { book, facts, fileName, progress, remove, saved, start, title, WANTED, type Checkout, type Info } from './checkout';
 import { dialog, h, icon, toast } from './dom';
-import { csv, parseList, statusColor, statusWords, type Check, type Override } from './panel';
+import { parseList, statusColor, statusWords, type Check, type Override } from './panel';
 import type { Session } from './session';
 
 const clock = (at: number) => {
@@ -8,7 +9,6 @@ const clock = (at: number) => {
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
 };
-const stamp = (at: number) => { const d = new Date(at); return new Date(at - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' '); };
 const points = (n: number) => `${n} point${n === 1 ? '' : 's'}`;
 const fail = (e: unknown) => toast((e as Error).message ?? String(e), { bad: true });
 
@@ -50,7 +50,31 @@ function spark(values: number[]): SVGSVGElement | null {
 /** A reading this old, in ms, no longer counts for a check. */
 const RECENT = 60000;
 
-type Page = 'overrides' | 'watch' | 'checkout';
+type Page = 'overrides' | 'watch' | 'checkout' | 'panel';
+
+/** Every saved checkout, to open or delete. */
+export function checkoutsDialog(s: Session) {
+  const list = h('div', { class: 'logs' });
+  const draw = () => {
+    const fits = (c: Checkout) => !!s.panel!.instance && c.instance === s.panel!.instance;
+    const all = [...saved].sort((a, b) => Number(fits(b)) - Number(fits(a)) || b.updated - a.updated);
+    list.replaceChildren(...all.map((c) => {
+      const n = progress(c);
+      return h('div', { class: `saved-row${c === s.checkout ? ' on' : ''}` },
+        h('button', { class: 'saved', onclick: () => { s.work(c, true); d.close(); } }, h('span', { class: 'name' }, title(c)), h('small', {}, `${n.done} of ${n.all} checked${n.bad ? `, ${n.bad} failed` : ''} · ${clock(c.updated)}`)),
+        h('button', { class: 'icon-button', title: 'Delete', 'aria-label': `Delete the checkout of ${title(c)}`, onclick: async () => {
+          const here = s.checkout === c;
+          if (here) s.work(undefined);
+          const back = await remove(c);
+          draw();
+          toast(`Deleted the checkout of ${title(c)}`, { action: 'Undo', run: () => { back(); if (here) s.work(c, true); draw(); } });
+        } }, icon('close')));
+    }), ...(all.length ? [] : [h('p', { class: 'note' }, 'No saved checkouts yet.')]));
+  };
+  draw();
+  const d = dialog('sheet', 'Saved checkouts', () => s.term.focus(), h('div', { class: 'sheet-in' }, h('h2', {}, 'Saved checkouts'), list,
+    h('div', { class: 'buttons' }, h('button', { class: 'quiet', disabled: !s.checkout, onclick: () => { s.work(undefined); d.close(); } }, 'Start a new one'), h('span', { class: 'gap' }), h('button', { class: 'primary', onclick: () => d.close() }, 'Done'))));
+}
 
 export class Tools {
   readonly el = h('div', { class: 'tools-in' });
@@ -61,34 +85,48 @@ export class Tools {
   private watchList = h('div', { class: 'list' });
   private watchNote = h('p', { class: 'hint' });
   private checkBox = h('div', { class: 'check-page' });
+  private panelBox = h('div', { class: 'list' });
+  private shown?: Checkout;
   private at = 0;
   private now = h('div', { class: 'reading' });
   private clockTimer = 0;
 
-  constructor(private s: Session) {
+  constructor(private s: Session, private shut: () => void) {
     this.pages = {
       overrides: this.overrides,
       watch: h('div', { class: 'col' }, this.watchNote, this.watchList),
       checkout: this.checkBox,
+      panel: this.panelBox,
     };
     this.el.append(this.nav, ...Object.values(this.pages));
-    if (this.p.checks.length && !this.p.overrides.length) this.page = 'checkout';
-    this.at = Math.max(0, this.p.checks.findIndex((c) => !c.result));
-    this.drawChecks();
+    if (s.checkout && !this.p.overrides.length) this.page = 'checkout';
+    this.open();
   }
 
+  private get checks() { return this.s.checkout?.points ?? []; }
+  /** Shows another checkout, at the first point that isn't done. */
+  private open() {
+    this.shown = this.s.checkout;
+    this.at = Math.max(0, this.checks.findIndex((c) => !c.result));
+    this.drawChecks();
+  }
   private get p() { return this.s.panel!; }
 
   update() {
     const p = this.p;
-    const left = p.checks.filter((c) => !c.result).length;
-    const names: [Page, string][] = [['overrides', `Overrides${p.overrides.length ? ` ${p.overrides.length}` : ''}`], ['watch', 'Watch'], ['checkout', `Checkout${left ? ` ${left}` : ''}`]];
-    this.nav.replaceChildren(...names.map(([k, label]) => h('button', { role: 'tab', 'data-page': k, 'aria-selected': String(k === this.page), onclick: () => { this.page = k; this.update(); } }, label)));
+    if (this.shown !== this.s.checkout) this.open();
+    const left = this.checks.filter((c) => !c.result).length;
+    const names: [Page, string][] = [['overrides', `Overrides${p.overrides.length ? ` ${p.overrides.length}` : ''}`], ['watch', 'Watch'], ['checkout', `Checkout${left ? ` ${left}` : ''}`], ['panel', 'Panel']];
+    this.nav.replaceChildren(...names.map(([k, label]) => h('button', { role: 'tab', 'data-page': k, 'aria-selected': String(k === this.page), onclick: () => this.go(k) }, label)),
+      h('button', { class: 'icon-button', title: 'Close the panel tools', 'aria-label': 'Close the panel tools', onclick: () => this.shut() }, icon('close')));
     for (const [k, e] of Object.entries(this.pages)) e.hidden = k !== this.page;
     if (this.page === 'overrides') this.drawOverrides();
     if (this.page === 'watch') this.drawWatch();
-    if (this.page === 'checkout') this.drawReading();
+    if (this.page === 'checkout') { this.drawTitle(); this.drawReading(); }
+    if (this.page === 'panel') this.drawPanel();
   }
+
+  go(page: Page) { this.page = page; this.update(); }
 
   private drawOverrides() {
     const p = this.p;
@@ -120,38 +158,45 @@ export class Tools {
 
   // ---------------------------------------------------------------- checkout
 
+  private top = h('div', { class: 'line which' });
+  private drawTitle() {
+    const c = this.s.checkout;
+    this.top.replaceChildren(h('strong', { class: 'name', title: c ? title(c) : '' }, c ? title(c) : 'No checkout open'), h('span', { class: 'gap' }),
+      saved.length ? h('button', { class: 'link', onclick: () => checkoutsDialog(this.s) }, c ? 'Switch' : `Saved (${saved.length})`) : '');
+  }
+
   private drawChecks() {
-    const p = this.p;
-    const list = p.checks;
+    const list = this.checks;
+    this.drawTitle();
     if (!list.length) {
-      this.checkBox.replaceChildren(h('p', { class: 'hint' }, 'Work down a list of points, mark each one, and save the results as a CSV.'), h('button', { class: 'primary', onclick: () => this.load() }, 'Add points'));
+      this.checkBox.replaceChildren(this.top, h('p', { class: 'hint' }, 'Work down a list of points and mark each one. It is saved as you go, and opens again when you log on to the same panel. At the end, save it as an Excel file.'),
+        h('button', { class: 'primary', onclick: () => this.load() }, 'Add points'));
       return;
     }
     this.at = Math.max(0, Math.min(this.at, list.length - 1));
     const c = list[this.at];
     const done = list.filter((x) => x.result).length;
     const bad = list.filter((x) => x.result === 'fail').length;
-    const note = h('input', { type: 'text', value: c.note, placeholder: 'Note', 'aria-label': 'Note', oninput: () => { c.note = note.value; this.s.savePanel(); } });
+    const note = h('input', { type: 'text', value: c.note, placeholder: 'Note', 'aria-label': 'Note', oninput: () => { c.note = note.value; this.s.keep(); } });
     const rows = h('div', { class: 'list' }, ...list.map((x, i) => h('button', { class: `item pick${i === this.at ? ' on' : ''}`, onclick: () => { this.at = i; this.drawChecks(); } },
       h('span', { class: `mark ${x.result}`, 'aria-label': x.result || 'Not checked' }, x.result === 'pass' ? '✓' : x.result === 'fail' ? '✗' : ''), h('span', { class: 'point' }, x.point), h('small', {}, x.value))));
-    this.checkBox.replaceChildren(
+    this.checkBox.replaceChildren(this.top,
       h('div', { class: 'now' }, h('span', { class: 'point' }, c.point), h('small', {}, c.description),
         this.now,
         note,
         h('div', { class: 'line' }, h('button', { class: 'quiet pass', onclick: () => this.mark(c, 'pass') }, 'Pass'), h('button', { class: 'quiet fail', onclick: () => this.mark(c, 'fail') }, 'Fail'))),
       h('p', { class: 'hint' }, `${done} of ${list.length} checked${bad ? `, ${bad} failed` : ''}`), rows,
-      h('div', { class: 'line' }, h('button', { class: 'quiet', onclick: () => void this.save() }, 'Save CSV'), h('button', { class: 'quiet', onclick: () => this.load() }, 'Add points'), h('span', { class: 'gap' }),
-        h('button', { class: 'danger', onclick: () => { const before = p.checks; p.checks = []; this.changed(); toast('Checkout cleared', { action: 'Undo', run: () => { p.checks = before; this.changed(); } }); } }, 'Clear')));
+      h('div', { class: 'line' }, h('button', { class: done === list.length ? 'primary' : 'quiet', onclick: () => void this.save() }, 'Save as Excel'), h('button', { class: 'quiet', onclick: () => this.load() }, 'Add points')));
     this.drawReading();
     rows.children[this.at]?.scrollIntoView({ block: 'nearest' });
   }
 
-  private changed() { this.s.savePanel(); this.drawChecks(); this.update(); }
+  private changed() { this.s.keep(); this.drawChecks(); this.update(); }
 
   /** The newest value that the panel has printed for the point being checked. */
   private drawReading() {
     clearTimeout(this.clockTimer);
-    const c = this.p.checks[this.at];
+    const c = this.checks[this.at];
     if (!c) return;
     const r = this.p.reading(c.point);
     const age = r ? Math.round((Date.now() - r.at) / 1000) : 0;
@@ -169,17 +214,44 @@ export class Tools {
     if (!fresh) toast(`Marked without a value, since ${c.point} wasn't read in the last minute`);
     c.result = result;
     c.at = Date.now();
-    const next = this.p.checks.findIndex((x, i) => i > this.at && !x.result);
+    const next = this.checks.findIndex((x, i) => i > this.at && !x.result);
     if (next >= 0) this.at = next;
     this.changed();
   }
 
   private async save() {
-    const rows = this.p.checks.map((c) => [c.point, c.description, c.result === 'pass' ? 'Pass' : c.result === 'fail' ? 'Fail' : 'Not checked', c.value, statusWords(c.status), c.priority, c.note, c.at ? stamp(c.at) : '']);
-    const name = `checkout_${this.s.name.replace(/[^\w.-]+/g, '_')}_${stamp(Date.now()).slice(0, 10)}.csv`;
+    const c = this.s.checkout!;
     try {
-      if (await invoke('save_csv', { name, text: csv([['Point', 'Description', 'Result', 'Value', 'Status', 'Priority', 'Note', 'Checked at'], ...rows]) })) toast(`Saved ${points(rows.length)}`);
+      const path = await invoke<string | null>('save_book', { name: fileName(c), book: book(c) });
+      const missing = WANTED.slice(0, 2).every((w) => !c.info.some((i) => w.is.test(i.title)));
+      if (path) toast(missing ? 'Saved, but without the panel’s settings. The Panel page shows how to add them.' : `Saved ${points(c.points.length)}`, { action: 'Open', run: () => void invoke('show_path', { path }).catch(fail) });
     } catch (e) { fail(e); }
+  }
+
+  // ---------------------------------------------------------------- the panel itself
+
+  /** What this page was last drawn from, so that open report texts stay open. */
+  private drawnInfo = '';
+  private drawPanel() {
+    const c = this.s.checkout;
+    const info = c?.info.length ? c.info : this.p.info;
+    const name = c?.name || this.p.name;
+    const instance = c?.instance || this.p.instance;
+    const now = JSON.stringify([name, instance, info.map((i) => [i.title, i.at])]);
+    if (now === this.drawnInfo) return;
+    this.drawnInfo = now;
+    const known: [string, string][] = [['Name', name], ['Instance', instance], ...facts(info)];
+    const found = known.filter(([, v]) => v);
+    const text = (i: Info) => h('details', { class: 'report' }, h('summary', {}, h('span', { class: 'mark' }, '✓'), h('span', { class: 'name' }, WANTED.find((w) => w.is.test(i.title))?.name ?? i.title), h('small', {}, clock(i.at))),
+      h('pre', {}, i.lines.join('\n').trim()));
+    const more = info.filter((i) => !WANTED.some((w) => w.is.test(i.title)));
+    this.panelBox.replaceChildren(
+      found.length ? h('dl', { class: 'facts' }, ...found.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : h('p', { class: 'hint' }, 'The instance number shows here when you log on, and the rest when the panel prints these reports.'),
+      h('p', { class: 'hint' }, 'Type the keys at the panel’s main menu. Each report is kept as it prints, and goes into the Excel file.'),
+      ...WANTED.map((w) => {
+        const i = info.find((x) => w.is.test(x.title));
+        return i ? text(i) : h('div', { class: 'report' }, h('span', { class: 'mark' }), h('div', { class: 'what' }, h('span', {}, w.name), h('small', {}, w.has)), h('kbd', {}, w.keys));
+      }), ...more.map(text));
   }
 
   private load() {
@@ -192,10 +264,11 @@ export class Tools {
     } }, listed.length ? `Use the last report (${points(listed.length)})` : 'Use the last report');
     const form = h('form', { onsubmit: (e: Event) => {
       e.preventDefault();
-      const have = new Set(this.p.checks.map((c) => c.point));
+      const have = new Set(this.checks.map((c) => c.point));
       const add = parseList(text.value).filter((x) => !have.has(x.point));
       if (!add.length) { problem.textContent = 'Add at least one new point'; return; }
-      this.p.checks = [...this.p.checks, ...add.map((x) => ({ ...x, result: '' as const, value: '', status: '', priority: '', note: '', at: 0 }))];
+      if (!this.s.checkout) this.s.work(start(this.s.name, this.p.name, this.p.instance, this.p.info));
+      this.s.checkout!.points.push(...add.map((x) => ({ ...x, result: '' as const, value: '', status: '', priority: '', note: '', at: 0 })));
       d.close();
       this.changed();
     } }, h('h2', {}, 'Points to check'),

@@ -41,6 +41,12 @@ pub fn load(dir: &Path, name: &str, notices: &mut Vec<String>) -> Value {
     }
 }
 
+/// Every JSON file in a folder.
+pub fn load_all(dir: &Path, notices: &mut Vec<String>) -> Vec<Value> {
+    let names = fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.file_name().to_string_lossy().into_owned());
+    names.filter(|n| n.ends_with(".json")).map(|n| load(dir, &n, notices)).filter(|v| !v.is_null()).collect()
+}
+
 /// Writes to a second file first, so that a crash can't leave half a file.
 pub fn save(path: &Path, value: &Value) -> io::Result<()> {
     if let Some(dir) = path.parent() {
@@ -74,6 +80,10 @@ mod tests {
         fs::write(d.path().join("hosts.json"), "{oops").unwrap();
         assert_eq!(load(d.path(), "hosts.json", &mut n), Value::Null);
         assert_eq!(n.len(), 1);
+        assert_eq!(load_all(d.path(), &mut n).len(), 0);
+        save(&d.path().join("a.json"), &v).unwrap();
+        assert_eq!(load_all(d.path(), &mut n), [v]);
+        assert!(load_all(&d.path().join("none"), &mut n).is_empty());
         assert!(fs::read_dir(d.path()).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("damaged")));
     }
 }

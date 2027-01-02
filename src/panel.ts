@@ -4,6 +4,8 @@
  * Menu letters come from the menu that the panel prints, since menus differ with firmware and access level.
  */
 
+import { instanceOf, nodeName, reportTitle, withInfo, type Info } from './checkout';
+
 export interface Row { point: string; description: string; value: string; status: string; priority: string }
 export interface Override { point: string; value: string; slot?: number; at: number }
 export type Watched = Row & { history: number[]; changed: number }
@@ -108,15 +110,6 @@ export function statusWords(code: string): string {
 export const statusColor = (code: string): string =>
   /\*(A\d?|AC|F|T)\*/.test(code) ? 'red' : code === '-N-' || !code ? '' : 'yellow';
 
-export function csv(rows: (string | number)[][]): string {
-  const cell = (v: string | number) => {
-    let s = String(v);
-    if (/^[=@+\t]/.test(s) || (s.startsWith('-') && !/^-[\d.]/.test(s))) s = `'${s}`;
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  return `\ufeff${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`;
-}
-
 /** Points from a pasted list: one on each line, or name and description from two spreadsheet columns. */
 export function parseList(text: string): { point: string; description: string }[] {
   const seen = new Set<string>();
@@ -152,7 +145,11 @@ export class Panel {
   /** True once the panel's menu has been seen. */
   found = false;
   overrides: Override[] = [];
-  checks: Check[] = [];
+  /** Who the panel says it is. The number comes with the logon, and the name with its reports. */
+  instance = '';
+  name = '';
+  /** The panel's reports about itself, since the logon. */
+  info: Info[] = [];
   /** The points in the newest pass of the point monitor. */
   watched: Watched[] = [];
   monitoring = false;
@@ -168,7 +165,9 @@ export class Panel {
   private last = '';
   private late?: ReturnType<typeof setTimeout>;
 
-  constructor(private changed: () => void) {}
+  private report?: Info;
+
+  constructor(private changed: () => void, private events: { logon?(): void; info?(i: Info): void; other?(instance: string): void } = {}) {}
 
   feed(text: string) {
     for (const l of this.reader.feed(text)) {
@@ -180,15 +179,59 @@ export class Panel {
         this.seen.set(r.point.toLowerCase(), { ...r, at: Date.now() });
       }
       if (/^\s*Delaying/i.test(l)) this.pass();
+      this.identify(l);
+      this.capture(l);
       this.track(l);
     }
     // The monitor waits after this word, which may come without a line break.
     if (/^\s*Delaying\.\.\./i.test(this.reader.open)) this.pass();
-    if (this.reader.menu()) this.reportOver();
+    if (this.reader.menu()) { this.reportOver(); this.captured(); }
     if (!this.found && /\b(Point, Application, Time|Time, Message, Cancel, Hello)\b/.test(this.reader.prompt())) {
       this.found = true;
       this.changed();
     }
+  }
+
+  /** "Logged on successfully Field panel <13933>", which can run over two lines. */
+  private identify(l: string) {
+    const n = l.match(/<(\d+)>/) && `${this.last} ${l}`.match(/logged on successfully.*field panel\s*<(\d+)>/i)?.[1];
+    if (!n) return;
+    if (n !== this.instance) this.fresh(n);
+    this.events.logon?.();
+    this.changed();
+  }
+
+  /** Another panel: nothing that was read from the one before may count for it. */
+  private fresh(instance: string) {
+    this.instance = instance;
+    this.name = '';
+    this.info = [];
+    this.seen.clear();
+    this.listed = [];
+    this.watched = [];
+    this.history.clear();
+  }
+
+  /** Keeps reports about the panel itself, from the title to "End of report". */
+  private capture(l: string) {
+    if (/^\s*end of report/i.test(l) || /report cancell?ed/i.test(l)) return this.captured(/cancel/i.test(l));
+    const title = reportTitle(l);
+    if (title) this.report = { title, at: Date.now(), lines: [] };
+    else if (this.report && this.report.lines.length < 3000) this.report.lines.push(l);
+  }
+
+  private captured(cancelled = false) {
+    const r = this.report;
+    this.report = undefined;
+    if (!r || cancelled || !r.lines.some((l) => l.trim())) return;
+    const whose = instanceOf([r]);
+    // A panel can also print the settings of another one on the network.
+    if (whose && this.instance && whose !== this.instance) return this.events.other?.(whose);
+    if (whose && !this.instance) { this.instance = whose; this.events.logon?.(); }
+    this.name = nodeName([r]) || this.name;
+    this.info = withInfo(this.info, r);
+    this.events.info?.(r);
+    this.changed();
   }
 
   /** One pass of the monitor is complete. */

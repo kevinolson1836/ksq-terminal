@@ -24,6 +24,7 @@ const ICONS: Record<string, string> = {
   serial: 'M2 5h12l-1.6 6H3.600zM5 7.400h.01M8 7.400h.01M11 7.400h.01M6.500 9h.01M9.500 9h.01',
   telnet: 'M2 4h12v8H2zM4.5 7h.01M7 7h.01M9.5 7h.01M5 14h6M8 12v2',
   split: 'M2 3h12v10H2zM8 3v10',
+  panel: 'M2 3h12v10H2zM10 3v10M11.5 5.500h1M11.5 8h1',
   edit: 'M3 13l.6-2.800L10.800 3 13 5.200 5.800 12.400z',
   chevron: 'M6 4l4 4-4 4',
 };

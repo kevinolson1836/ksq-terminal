@@ -8,6 +8,7 @@ import type { Settings } from './config';
 import { h, toast } from './dom';
 import { compile, Highlighter } from './highlight';
 import { Panel, readable, SPEEDS, type Check, type Override } from './panel';
+import { flush, keep, matching, progress, saved, start, title, withInfo, type Checkout } from './checkout';
 import { theme } from './themes';
 
 export type Status = 'opening' | 'open' | 'ended';
@@ -22,6 +23,8 @@ export interface Hooks {
   /** Logging off a panel, or losing it, with points still overridden. */
   leaving(s: Session, go: () => void): void;
   unreadable(s: Session): void;
+  /** Several saved checkouts fit this panel. */
+  choose(s: Session): void;
 }
 
 export class Session {
@@ -37,6 +40,10 @@ export class Session {
   /** Field panel tools, for serial and telnet. */
   readonly panel?: Panel;
   tools = false;
+  /** The checkout that this tab is working on. */
+  checkout?: Checkout;
+  /** Set once the person picked it, so that a different panel name doesn't put it away. */
+  private picked = false;
   /** Told how the session ended, each time that it does. */
   onEnd?: (message: string) => void;
   finding = false;
@@ -207,11 +214,24 @@ export class Session {
       this.hooks.changed(this);
       clearTimeout(this.saving);
       this.saving = window.setTimeout(() => this.savePanel(), 300);
+    }, {
+      logon: () => this.recognize(),
+      info: (i) => {
+        this.recognize();
+        if (this.checkout) { this.checkout.info = withInfo(this.checkout.info, i); this.keep(); }
+      },
+      other: (n) => toast(`That report is for panel ${n}, so it isn't kept as this panel's`),
     });
     try {
-      const old = JSON.parse(localStorage.getItem(key) ?? '{}') as { overrides?: Override[]; checks?: Check[] };
+      const old = JSON.parse(localStorage.getItem(key) ?? '{}') as { overrides?: Override[]; checks?: Check[]; checkout?: string };
       panel.overrides = old.overrides ?? [];
-      panel.checks = old.checks ?? [];
+      this.checkout = saved.find((c) => c.id === old.checkout);
+      if (old.checks?.length) {
+        // From before checkouts had files of their own.
+        this.checkout = start(this.name);
+        this.checkout.points = old.checks;
+        this.keep();
+      }
     } catch { /* starts empty */ }
     return panel;
   }
@@ -226,11 +246,53 @@ export class Session {
     if (!p) return;
     // One serial adapter goes from panel to panel, so without a saved name the overrides could belong to another one.
     const named = this.target.type === 'telnet' || (this.target.type === 'serial' && this.name !== this.target.port);
-    const empty = !p.checks.length && !(named && p.overrides.length);
+    const checkout = named ? this.checkout?.id : undefined;
+    const empty = !checkout && !(named && p.overrides.length);
     try {
       if (empty) localStorage.removeItem(this.key);
-      else localStorage.setItem(this.key, JSON.stringify({ overrides: named ? p.overrides : [], checks: p.checks }));
+      else localStorage.setItem(this.key, JSON.stringify({ overrides: named ? p.overrides : [], checkout }));
     } catch { /* storage is full or off */ }
+  }
+
+  keep() {
+    if (this.checkout) keep(this.checkout, (e) => toast(String(e), { bad: true }));
+  }
+
+  /** Opens a checkout in this tab, or none. */
+  work(c: Checkout | undefined, picked = false) {
+    this.checkout = c;
+    this.picked = picked;
+    const p = this.panel!;
+    if (c) {
+      c.name ||= p.name;
+      c.instance ||= p.instance;
+      for (const i of p.info) c.info = withInfo(c.info, i);
+      this.keep();
+    }
+    this.savePanel();
+    this.hooks.changed(this);
+  }
+
+  /** The panel has said who it is, so the checkout has to be one of its own. */
+  private recognize() {
+    const p = this.panel!;
+    const c = this.checkout;
+    const same = (a: string, b: string) => !a || !b || a.toLowerCase() === b.toLowerCase();
+    if (c && ((same(c.instance, p.instance) && same(c.name, p.name)) || (this.picked && c.instance === p.instance))) {
+      if ((p.instance && c.instance !== p.instance) || (p.name && c.name !== p.name)) {
+        c.instance = p.instance || c.instance;
+        c.name = p.name || c.name;
+        this.keep();
+      }
+      return;
+    }
+    const fits = matching(p.instance, p.name);
+    const next = fits.length === 1 ? fits[0] : undefined;
+    this.work(next);
+    const n = next && progress(next);
+    if (next) toast(`Picked up the checkout of ${title(next)}: ${n!.done} of ${n!.all} checked`);
+    else if (c) toast(`This is ${p.name || `panel ${p.instance}`}, so the checkout of ${title(c)} was put away. It's saved.`);
+    if (fits.length > 1) this.hooks.choose(this);
   }
 
   /** Looks at the first output after connecting, since a wrong speed gives garbage. */
@@ -346,6 +408,7 @@ export class Session {
   }
 
   close() {
+    void flush();
     this.run++;
     clearTimeout(this.saving);
     this.savePanel();

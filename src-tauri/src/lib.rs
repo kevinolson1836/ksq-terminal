@@ -1,3 +1,4 @@
+mod book;
 mod keys;
 mod logger;
 mod session;
@@ -171,16 +172,42 @@ fn save_file(app: AppHandle, name: String, value: Value) -> Result<Option<PathBu
 }
 
 #[tauri::command(async)]
-fn save_csv(app: AppHandle, name: String, text: String) -> Result<Option<PathBuf>, String> {
+fn save_book(app: AppHandle, name: String, book: book::Book) -> Result<Option<PathBuf>, String> {
+    let bytes = book::build(&book).map_err(|e| format!("Could not make the Excel file: {e}"))?;
     let p = match std::env::var_os("KSQ_SAVE_TO") {
         Some(dir) => PathBuf::from(dir).join(name), // for the tests, which can't use the system's dialog
         None => {
-            let Some(p) = app.dialog().file().set_file_name(name).add_filter("CSV", &["csv"]).blocking_save_file() else { return Ok(None) };
+            let Some(p) = app.dialog().file().set_file_name(name).add_filter("Excel", &["xlsx"]).blocking_save_file() else { return Ok(None) };
             p.into_path().map_err(|e| e.to_string())?
         }
     };
-    std::fs::write(&p, text).map_err(|e| format!("Could not save: {e}"))?;
+    std::fs::write(&p, bytes).map_err(|e| format!("Could not save: {e}. If the file is open in Excel, close it there first."))?;
     Ok(Some(p))
+}
+
+/// Every saved checkout, each in a file of its own.
+#[tauri::command(async)]
+fn load_checkouts() -> Value {
+    let mut notices = vec![];
+    let all = store::load_all(&store::config_dir().join("checkouts"), &mut notices);
+    json!({ "checkouts": all, "notices": notices })
+}
+
+#[tauri::command(async)]
+fn save_checkout(id: String, value: Value) -> Result<(), String> {
+    store::save(&checkout_path(&id)?, &value).map_err(|e| format!("Could not save the checkout: {e}"))
+}
+
+#[tauri::command(async)]
+fn delete_checkout(id: String) -> Result<(), String> {
+    std::fs::remove_file(checkout_path(&id)?).map_err(|e| format!("Could not delete the checkout: {e}"))
+}
+
+fn checkout_path(id: &str) -> Result<PathBuf, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("Not a checkout".into());
+    }
+    Ok(store::config_dir().join("checkouts").join(format!("{id}.json")))
 }
 
 #[tauri::command(async)]
@@ -226,7 +253,7 @@ fn key_works(target: Target) -> Result<bool, String> {
 
 #[tauri::command(async)]
 fn show_path(app: AppHandle, path: PathBuf) -> Result<(), String> {
-    let ok = path.is_dir() || path.extension().is_some_and(|e| e == "log" || e == "json");
+    let ok = path.is_dir() || path.extension().is_some_and(|e| e == "log" || e == "json" || e == "xlsx");
     if !ok {
         return Err(format!("{} doesn't exist yet", path.display()));
     }
@@ -259,7 +286,7 @@ pub fn run() {
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, save_hosts, serial_ports, open_session, write_session, ack_session,
-            resize_session, set_baud, quiet_session, close_session, save_file, save_csv, open_file, pick_folder, fetch_settings,
+            resize_session, set_baud, quiet_session, close_session, save_file, save_book, load_checkouts, save_checkout, delete_checkout, open_file, pick_folder, fetch_settings,
             host_logs, prepare_key, key_works, show_path, open_link, clip_read, clip_write
         ])
         .build(tauri::generate_context!())
