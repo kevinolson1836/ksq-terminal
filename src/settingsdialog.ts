@@ -5,6 +5,7 @@ import { compile, match, patternError } from './highlight';
 import { field, select } from './hostdialog';
 import { combo, showKey } from './keys';
 import { theme, THEMES } from './themes';
+import license from '../LICENSE?raw';
 
 interface Options {
   settings(): Settings; change(s: Settings): void; hosts(): Host[]; setHosts(h: Host[]): void;
@@ -19,7 +20,7 @@ let which: 'rules' | 'panelRules' = 'rules';
 
 export function settingsDialog(o: Options) {
   const set = (part: Partial<Settings>) => o.change({ ...o.settings(), ...part });
-  const pages: [string, () => (Node | string)[]][] = [['Look', look], ['Color rules', rules], ['Sessions and logs', sessions], ['Shortcuts', shortcuts], ['Move and sync', sync], ['Developer', developer]];
+  const pages: [string, () => (Node | string)[]][] = [['Look', look], ['Color rules', rules], ['Sessions and logs', sessions], ['Shortcuts', shortcuts], ['Move and sync', sync], ['Developer', developer], ['About', about]];
   const body = h('div', { class: 'page' });
   const nav = h('nav', {}, ...pages.map(([name], i) => h('button', { onclick: () => show(i) }, name)));
   const d = dialog('sheet settings', 'Settings', o.done, h('div', { class: 'settings-in' }, h('div', { class: 'settings-nav' }, h('h2', {}, 'Settings'), nav, h('small', {}, `Version ${o.version}`)), body,
@@ -199,6 +200,16 @@ export function settingsDialog(o: Options) {
         h('p', { class: 'note' }, 'Open Claude Code in that area starts it beside your terminal, already connected. It has to be installed and signed in. To connect one that runs elsewhere:'),
         h('input', { class: 'mono', type: 'text', readOnly: true, 'aria-label': 'Command', value: `claude --mcp-config "${o.claude()}"`, onfocus: (e: Event) => (e.target as HTMLInputElement).select() }),
       ] : []),
+    ];
+  }
+
+  function about(): Node[] {
+    const source = 'https://github.com/kevinolson1836/ksq-terminal';
+    return [
+      h('p', { class: 'note' }, `K-Square Terminal ${o.version}`, h('br'), 'Copyright (C) 2027 Kevin Olson'),
+      h('p', { class: 'note' }, 'This program is free software: you can redistribute it and modify it under the terms of the GNU General Public License, version 3. It comes with ABSOLUTELY NO WARRANTY, not even the implied warranty of merchantability or fitness for a particular purpose. The full license is below.'),
+      h('div', { class: 'buttons start' }, h('button', { class: 'quiet', onclick: () => void invoke('open_link', { url: source }).catch((e) => toast(String(e), { bad: true })) }, 'Get the source code')),
+      h('pre', { class: 'preview license', tabIndex: 0, 'aria-label': 'GNU General Public License, version 3' }, license),
     ];
   }
 
