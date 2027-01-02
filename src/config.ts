@@ -20,6 +20,8 @@ export interface Settings {
   /** Color rules for field panels. They come before the others, in serial and telnet sessions. */
   panelRules: Rule[];
   logPasswords: boolean;
+  /** The developer link that lets Claude Code use tabs. */
+  devClaude: boolean;
   keys: Record<Action, string>;
   syncUrl: string;
 }
@@ -100,6 +102,7 @@ export const defaults = (): Settings => ({
   rules: DEFAULT_RULES.map((r) => ({ ...r })),
   panelRules: PANEL_RULES.map((r) => ({ ...r })),
   logPasswords: true,
+  devClaude: false,
   keys: Object.fromEntries(Object.entries(ACTIONS).map(([k, v]) => [k, v[1]])) as Record<Action, string>,
   syncUrl: 'https://www.kevinolson.org/terminal/settings.json',
 });
@@ -132,7 +135,7 @@ export function readSettings(saved: unknown): Settings {
 }
 
 /** Settings that belong to one computer. They are never taken from the website or put in a shared file. */
-export const THIS_COMPUTER = ['shell', 'logDir', 'log', 'logPasswords', 'syncUrl'] as const;
+export const THIS_COMPUTER = ['shell', 'logDir', 'log', 'logPasswords', 'devClaude', 'syncUrl'] as const;
 
 export function shareable(s: Settings): Partial<Settings> {
   const out: Partial<Settings> = { ...s };

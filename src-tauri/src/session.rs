@@ -23,6 +23,8 @@ pub enum Target {
         #[serde(default)]
         shell: String,
     },
+    /// Claude Code, with the developer link to this app.
+    Claude {},
     Ssh {
         host: String,
         #[serde(default)]
@@ -249,6 +251,23 @@ fn command(t: &Target) -> Result<CommandBuilder, String> {
             }
             c
         }
+        Target::Claude {} => {
+            let config = crate::store::config_dir().join("claude-mcp.json");
+            let own = dirs::home_dir().map(|h| h.join(".local/bin").join(if cfg!(windows) { "claude.exe" } else { "claude" }));
+            let mut c = match own.filter(|p| p.is_file()) {
+                Some(p) => CommandBuilder::new(p),
+                None if on_path("claude.exe") || (cfg!(unix) && on_path("claude")) => CommandBuilder::new("claude"),
+                None if cfg!(windows) && on_path("claude.cmd") => {
+                    let mut c = CommandBuilder::new("cmd.exe");
+                    c.args(["/c", "claude"]);
+                    c
+                }
+                None => return Err("Claude Code isn't installed on this computer. See https://code.claude.com/docs".into()),
+            };
+            c.arg("--mcp-config");
+            c.arg(config);
+            c
+        }
         Target::Local { shell } => {
             let shell = if shell.is_empty() {
                 shells().into_iter().next().map(|s| s.0).ok_or("No shell was found on this computer")?
@@ -332,6 +351,7 @@ fn dial(host: &str, port: u16) -> Result<TcpStream, String> {
 
 fn about(t: &Target) -> String {
     match t {
+        Target::Claude {} => "Claude Code".into(),
         Target::Local { shell } => format!("Local shell {shell}"),
         Target::Ssh { host, user, port, .. } => format!("SSH {}{host}:{}", if user.is_empty() { String::new() } else { format!("{user}@") }, port.unwrap_or(22)),
         Target::Serial { port, baud, framing, .. } => format!("Serial {port} at {baud} {}", if framing.is_empty() { "8N1" } else { framing }),
@@ -576,6 +596,12 @@ impl Session {
 
     pub fn set_quiet(&self, on: bool) {
         self.shared.quiet.store(on, Ordering::SeqCst);
+    }
+
+    pub fn note(&self, text: &str) {
+        if let Some(l) = self.shared.logger.lock().unwrap().as_mut() {
+            l.note(text);
+        }
     }
 
     pub fn logging(&self) -> bool {

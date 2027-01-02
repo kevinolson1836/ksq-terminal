@@ -6,6 +6,7 @@ export interface State {
 }
 export interface Port { name: string; label: string }
 export type Target =
+  | { type: 'claude' }
   | { type: 'local'; shell: string }
   | { type: 'ssh'; host: string; user?: string; port?: number; key?: string; jump?: string; legacy?: boolean; install?: string }
   | { type: 'serial'; port: string; baud: number; framing?: string; flow?: string; enter?: string; echo?: boolean }

@@ -272,3 +272,20 @@ hr { width: 100%; height: 1px; margin: 4px 0; border: 0; background: var(--line)
 
 .xterm { height: 100%; }
 .xterm .xterm-viewport { background: transparent !important; }
+
+.claude { display: flex; flex-direction: column; flex: none; height: 190px; border-top: 2px solid #d97757; background: var(--side); }
+.claude-top { display: flex; align-items: center; gap: 10px; flex: none; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.claude-top > span:not(.gap) { color: var(--soft); overflow: hidden; text-overflow: ellipsis; }
+.claude-top .using { color: #e08a6d; }
+.claude-top button { height: 26px; }
+.stop { padding: 0 12px; border-radius: 4px; background: var(--red); color: var(--bg); font-weight: 700; }
+.stop:disabled { opacity: 0.35; }
+.claude-list { flex: 1; overflow-y: auto; padding: 4px 12px; }
+.claude-list .hint { margin: 8px 0; }
+.did { display: grid; grid-template-columns: 78px 100px minmax(0, 1fr); gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); user-select: text; }
+.did time, .did > .name { color: var(--soft); }
+.did code { color: var(--fg); overflow-wrap: anywhere; }
+.did .why { margin-left: 10px; color: var(--soft); }
+.did pre { margin: 3px 0 0; font: 11.5px/1.45 var(--mono); color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.did.bad code, .did.bad pre { color: var(--red); }
+.claude-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #d97757; }

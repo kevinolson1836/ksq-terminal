@@ -51,7 +51,7 @@ Right-click a host and choose **Logs** for its last 10. From there, show all of 
 
 Open them with **Panel tools** at the top right, or Ctrl+Shift+E. They work the same over serial and telnet, with the menus of the APOGEE BACnet firmware (manual 125-3020).
 
-**The app never types to a panel.** Everything here comes from reading what the panel prints, and only your own keys and pastes are sent. (Telnet itself exchanges a few control bytes when it connects.)
+**The app never types to a panel by itself.** Everything here comes from reading what the panel prints, and only your own keys and pastes are sent. (Telnet itself exchanges a few control bytes when it connects.)
 
 - **Overrides** lists each point that you command, until you release it. Logging off with `B`, closing the tab or quitting asks first. It knows only what was commanded in that tab.
 - **Watch** shows the panel's own point monitor with trends. Type `P`, `M`, `S` to start it, and `P`, `M`, `A` to add a point to it.
@@ -61,6 +61,14 @@ Open them with **Panel tools** at the top right, or Ctrl+Shift+E. They work the 
 - Status and priority codes are colored by their own rules, under Settings > Color rules > Field panels.
 
 `node tests/fakepanel.ts 2323` starts a pretend panel to try it on, at `telnet 127.0.0.1:2323` with the password `panel`.
+
+## Claude Code (for testing)
+
+Off by default, under Settings > Developer. When on, [Claude Code](https://code.claude.com/docs) can use the tabs that you switch on, by right-clicking a tab or in the Claude area under the terminal. It can read any of those, and type in the serial and telnet ones. This is the one exception to the rule that the app never types to a panel.
+
+Each thing it reads or types is listed in the Claude area with its reason, and noted in the session's log. **Stop Claude** takes every tab away, even halfway through a text. Claude Code also asks before each step, unless you tell it not to. What it reads is sent to Anthropic.
+
+The link works as in an editor: Claude Code starts `ksq --mcp`, which reaches the running app over a local socket with a secret that is new at every start.
 
 ## Files
 

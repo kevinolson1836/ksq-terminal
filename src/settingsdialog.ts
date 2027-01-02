@@ -9,7 +9,7 @@ import { theme, THEMES } from './themes';
 interface Options {
   settings(): Settings; change(s: Settings): void; hosts(): Host[]; setHosts(h: Host[]): void;
   shells: [string, string][]; logDir: string; configDir: string; version: string;
-  showPath(p: string): void; done(): void;
+  showPath(p: string): void; done(): void; claude(): string;
 }
 
 const SAMPLE = '2026-12-31 17:20:01 AHU-3 online at 10.20.0.14, retry 2, ERROR: sensor offline 00:1a:2b:3c:4d:5e';
@@ -19,7 +19,7 @@ let which: 'rules' | 'panelRules' = 'rules';
 
 export function settingsDialog(o: Options) {
   const set = (part: Partial<Settings>) => o.change({ ...o.settings(), ...part });
-  const pages: [string, () => (Node | string)[]][] = [['Look', look], ['Color rules', rules], ['Sessions and logs', sessions], ['Shortcuts', shortcuts], ['Move and sync', sync]];
+  const pages: [string, () => (Node | string)[]][] = [['Look', look], ['Color rules', rules], ['Sessions and logs', sessions], ['Shortcuts', shortcuts], ['Move and sync', sync], ['Developer', developer]];
   const body = h('div', { class: 'page' });
   const nav = h('nav', {}, ...pages.map(([name], i) => h('button', { onclick: () => show(i) }, name)));
   const d = dialog('sheet settings', 'Settings', o.done, h('div', { class: 'settings-in' }, h('div', { class: 'settings-nav' }, h('h2', {}, 'Settings'), nav, h('small', {}, `Version ${o.version}`)), body,
@@ -186,6 +186,19 @@ export function settingsDialog(o: Options) {
         }) }, 'Add hosts from a file')),
       h('hr'),
       h('div', { class: 'buttons start' }, h('button', { class: 'link', onclick: () => o.showPath(o.configDir) }, 'Open the folder with both files')),
+    ];
+  }
+
+  function developer(): Node[] {
+    const s = o.settings();
+    return [
+      h('p', { class: 'note' }, 'For testing and debugging. Claude Code can then read the tabs that you switch on, and type in the ones that are serial or telnet. What it reads goes to Anthropic, including addresses and point names.'),
+      check('Let Claude Code connect to this app', s.devClaude, (v) => { set({ devClaude: v }); setTimeout(again, 400); }),
+      ...(s.devClaude ? [
+        h('p', { class: 'note' }, 'Every step shows in the Claude area under the terminal, where Stop Claude takes all tabs away at once. No tab is on until you choose it, and that ends when the tab closes. On a live panel, what it types acts on real equipment.'),
+        h('p', { class: 'note' }, 'Open Claude Code in that area starts it beside your terminal, already connected. It has to be installed and signed in. To connect one that runs elsewhere:'),
+        h('input', { class: 'mono', type: 'text', readOnly: true, 'aria-label': 'Command', value: `claude --mcp-config "${o.claude()}"`, onfocus: (e: Event) => (e.target as HTMLInputElement).select() }),
+      ] : []),
     ];
   }
 

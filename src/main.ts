@@ -6,6 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke, type Port, type State, type Target } from './backend';
 import { ACTIONS, address, applyShared, newId, readHosts, readSettings, type Action, type Host, type Settings } from './config';
 import { flush, loadSaved } from './checkout';
+import { Claude } from './claude';
 import { dialog, h, icon, logo, toast } from './dom';
 import { hostDialog } from './hostdialog';
 import { actionFor, combo, showKey } from './keys';
@@ -38,6 +39,7 @@ const panes = h('div', { class: 'panes' });
 const toolbox = h('aside', { class: 'tools', hidden: true, 'aria-label': 'Panel tools' });
 const statusbar = h('footer', { class: 'status' });
 const findbar = h('div', { class: 'findbar', hidden: true });
+const claude = new Claude({ tabs: () => tabs, id: idOf, active: () => active, open: () => openClaude(), changed: () => { drawTabs(); drawHeads(); claude.draw(); } });
 const app = document.querySelector('#app') as HTMLElement;
 app.append(
   h('aside', { class: 'side' },
@@ -48,7 +50,7 @@ app.append(
       h('button', { class: 'row', onclick: () => run('local') }, icon('shell'), h('span', { class: 'name' }, 'Local terminal'), h('kbd', { 'data-key': 'local' })),
       h('button', { class: 'row', onclick: () => run('settings') }, icon('gear'), h('span', { class: 'name' }, 'Settings'), h('kbd', { 'data-key': 'settings' })))),
   h('div', { class: 'grip', title: 'Drag to resize, double-click for the normal width', onmousedown: (e: MouseEvent) => gripSide(e), ondblclick: () => sideWidth(SIDE) }),
-  h('main', {}, tabbar, findbar, h('div', { class: 'work' }, panes, toolbox), statusbar),
+  h('main', {}, tabbar, findbar, h('div', { class: 'work' }, panes, toolbox), claude.el, statusbar),
 );
 
 const SIDE = 248;
@@ -87,6 +89,7 @@ export function change(next: Settings) {
   applyLook();
   for (const t of tabs) t.apply(settings);
   drawEmpty();
+  void claude.power(settings.devClaude);
   void saveSettings();
 }
 
@@ -135,6 +138,12 @@ function openHost(x: Partial<Host>, beside = false) {
   }
 }
 
+/** Claude Code next to the tab it is to work on. It asks before each step, unless told otherwise there. */
+function openClaude() {
+  if (active && active.target.type !== 'claude' && !claude.may(active)) claude.allow(active, true);
+  open('Claude Code', { type: 'claude' }, !!active);
+}
+
 function activate(s: Session | undefined) {
   active = s;
   if (s) groups.get(s)!.last = s;
@@ -145,6 +154,7 @@ function activate(s: Session | undefined) {
   drawTabs();
   drawStatus();
   drawTools();
+  claude.draw();
   drawEmpty();
 }
 
@@ -221,7 +231,9 @@ function place(g: Group) {
   });
 }
 
-const look = (t: Session) => (t.target.type === 'local' ? 'shell' : t.target.type);
+/** A dot on the tabs that Claude may use. */
+const claudeDot = (t: Session) => (claude.may(t) ? h('span', { class: 'claude-dot', title: 'Claude can use this tab' }) : null);
+const look = (t: Session) => (t.target.type === 'local' ? 'shell' : t.target.type === 'claude' ? 'spark' : t.target.type);
 const heads = h('div', { class: 'heads' });
 panes.append(heads);
 let headed = '';
@@ -229,11 +241,11 @@ let headed = '';
 function drawHeads() {
   const g = active && groups.get(active);
   const items = g && g.items.length > 1 ? g.items : [];
-  const now = JSON.stringify(items.map((t) => [idOf(t), t.name, t.title, t.status, t === active]));
+  const now = JSON.stringify(items.map((t) => [idOf(t), t.name, t.title, t.status, t === active, claude.may(t)]));
   if (now === headed) return;
   headed = now;
   heads.replaceChildren(...items.map((t) => h('div', { class: `head${t === active ? ' active' : ''} ${t.status}`, title: t.title || t.name, onmousedown: (e: MouseEvent) => { if (e.button === 0 && !(e.target as HTMLElement).closest('button')) { e.preventDefault(); activate(t); } }, oncontextmenu: (e: MouseEvent) => tabMenu(e, t) },
-    icon(look(t)), h('span', { class: 'name' }, t.name), h('span', { class: 'gap' }),
+    icon(look(t)), h('span', { class: 'name' }, t.name), claudeDot(t), h('span', { class: 'gap' }),
     h('button', { class: 'icon-button', 'aria-label': `Close ${t.name}`, title: 'Close', onclick: () => askClose(t, true) }, icon('close')))));
   if (g) place(g);
 }
@@ -280,7 +292,7 @@ function split() {
   palette(`Show beside ${near.name}`, [
     { label: 'New local terminal', icon: 'shell', run: () => open('Local', { type: 'local', shell: settings.shell }, true) },
     ...(t.type === 'ssh' || t.type === 'telnet' ? [{ label: `${near.name} again`, detail: 'A second session', icon: t.type, run: () => open(near.name, t, true) }] : []),
-    ...tabs.filter((s) => !groups.get(near)!.items.includes(s)).map((s) => ({ label: s.name, detail: 'Open tab', icon: s.target.type === 'local' ? 'shell' : s.target.type, run: () => bring(s) })),
+    ...tabs.filter((s) => !groups.get(near)!.items.includes(s)).map((s) => ({ label: s.name, detail: 'Open tab', icon: look(s), run: () => bring(s) })),
     ...hosts.map((x) => ({ label: x.name, detail: [x.group, address(x)].filter(Boolean).join(' · '), icon: x.type, run: () => openHost(x, true) })),
     ...ports.map((p) => ({ label: p.name, detail: p.label, icon: 'serial', run: () => openPort(p, true) })),
   ]);
@@ -338,7 +350,7 @@ let closing: { s: Session; at: number } | undefined;
 /** With the keyboard, a live remote session needs a second press, since Ctrl+W is also "delete word" in most shells. */
 function askClose(s: Session, mouse = false) {
   if (s.panel?.overrides.length) return leaveDialog(s, s.status === 'open' ? 'Disconnect anyway' : 'Close anyway', () => closeTab(s), () => active?.term.focus());
-  const sure = mouse || s.status !== 'open' || s.target.type === 'local' || (closing?.s === s && Date.now() - closing.at < 3000);
+  const sure = mouse || s.status !== 'open' || s.target.type === 'local' || s.target.type === 'claude' || (closing?.s === s && Date.now() - closing.at < 3000);
   if (sure) return closeTab(s);
   closing = { s, at: Date.now() };
   toast(`Still connected to ${s.name}. Close it again to disconnect.`);
@@ -510,6 +522,7 @@ function tabMenu(e: MouseEvent, t: Session) {
   menu(e, [
     !!active && !together(t) && t !== active && { label: `Show beside ${active.name}`, run: () => bring(t) },
     groups.get(t)!.items.length > 1 && { label: 'Take out of the split', run: () => unsplit(t) },
+    claude.on && t.target.type !== 'claude' && { label: claude.may(t) ? 'Take this tab away from Claude' : 'Let Claude use this tab', run: () => claude.allow(t, !claude.may(t)) },
     t.target.type !== 'serial' && !t.onEnd && { label: 'Open again', run: () => open(t.name, t.target) },
     null,
     { label: 'Close', run: () => askClose(t, true) },
@@ -536,7 +549,7 @@ function idOf(t: Session) {
 let drawn = '';
 function drawTabs() {
   // A redraw in the middle of a click would swallow it, so this happens only when a tab has changed.
-  const now = JSON.stringify([settings.keys.local, settings.keys.split, settings.keys.panel, !!active, !!active?.panel, active?.tools, ...units().map((g) => [g.items.includes(active!), ...g.items.map((t) => [idOf(t), t.name, t.title, t.status, t.unread])])]);
+  const now = JSON.stringify([settings.keys.local, settings.keys.split, settings.keys.panel, !!active, !!active?.panel, active?.tools, ...units().map((g) => [g.items.includes(active!), ...g.items.map((t) => [idOf(t), t.name, t.title, t.status, t.unread, claude.may(t)])])]);
   document.title = active ? `${active.name} - K-Square Terminal` : 'K-Square Terminal';
   if (now === drawn) return;
   drawn = now;
@@ -548,7 +561,7 @@ function drawTabs() {
       const names = g.items.map((x) => x.name).join(' | ');
       return h('div', { class: `tab${on ? ' active' : ''}${many ? ' many' : ` ${t.status}`}${g.items.some((x) => x.unread) ? ' unread' : ''}`, oncontextmenu: (e: MouseEvent) => (many ? splitMenu(e, g) : tabMenu(e, t)) },
         h('button', { class: 'tab-name', role: 'tab', 'aria-selected': String(on), title: many ? names : t.title || t.name, onclick: () => { if (!menuOpen()) activate(g.last && g.items.includes(g.last) ? g.last : t); }, onauxclick: (e: MouseEvent) => { if (e.button === 1 && !many) askClose(t, true); } },
-          icon(many ? 'split' : look(t)), h('span', {}, names)),
+          icon(many ? 'split' : look(t)), h('span', {}, names), ...g.items.filter((x) => claude.may(x)).slice(0, 1).map(claudeDot)),
         // A split is closed one terminal at a time, with the x on each.
         many ? null : h('button', { class: 'icon-button', 'aria-label': `Close ${t.name}`, tabindex: '-1', onclick: () => askClose(t, true) }, icon('close')));
     }),
@@ -663,7 +676,7 @@ const actions: Record<Action, () => void> = {
   palette: mainPalette,
   settings: () => settingsDialog({
     settings: () => settings, change, shells: state.shells, logDir: state.logDir, configDir: state.configDir, version: state.version,
-    hosts: () => hosts, setHosts: (x) => { hosts = x; void saveHosts(); drawHosts(); }, showPath, done: () => active?.term.focus(),
+    hosts: () => hosts, setHosts: (x) => { hosts = x; void saveHosts(); drawHosts(); }, showPath, done: () => active?.term.focus(), claude: () => claude.config,
   }),
   close: () => { if (active) askClose(active); },
   split,
@@ -728,6 +741,7 @@ void getCurrentWindow().onCloseRequested(async (e) => {
 // ---------------------------------------------------------------- start
 
 applyLook();
+void claude.power(settings.devClaude);
 drawHosts();
 drawTabs();
 drawStatus();

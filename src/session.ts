@@ -48,6 +48,9 @@ export class Session {
   onEnd?: (message: string) => void;
   finding = false;
   private probe?: Uint8Array[];
+  /** Hears the output while Claude waits for an answer. */
+  private tap?: (text: string) => void;
+  private halt?: () => void;
   /** Told about Enter and Esc while the speed is being looked for. */
   private step?: (go: boolean) => void;
   private sample: Uint8Array | undefined = new Uint8Array();
@@ -116,7 +119,7 @@ export class Session {
     this.sample = new Uint8Array();
     if (old) void invoke('close_session', { id: old });
     this.set('opening', '');
-    if (this.target.type !== 'local') this.say(`Connecting to ${this.name}…`);
+    if (this.target.type !== 'local' && this.target.type !== 'claude') this.say(`Connecting to ${this.name}…`);
     const mine = () => run === this.run;
     let pending = 0;
     const early: Uint8Array[] = [];
@@ -136,12 +139,13 @@ export class Session {
     };
     try {
       const r = await openSession(
-        { name: this.name, target: this.target, cols: this.term.cols, rows: this.term.rows, log: s.log, logDir: s.logDir, logPasswords: s.logPasswords },
+        { name: this.name, target: this.target, cols: this.term.cols, rows: this.term.rows, log: s.log && this.target.type !== 'claude', logDir: s.logDir, logPasswords: s.logPasswords },
         (b) => {
           if (!mine()) return;
           this.seen += b.length;
           if (this.probe) { this.probe.push(b); this.ack(b.length); return; }
           this.panel?.feed(String.fromCharCode(...b));
+          this.tap?.(String.fromCharCode(...b));
           this.judge(b);
           if (this.id) show(b); else early.push(b);
           if (!this.unread && !this.visible) { this.unread = true; this.hooks.changed(this); }
@@ -166,7 +170,7 @@ export class Session {
   private finish(message: string) {
     if (this.status === 'ended') return;
     queueMicrotask(() => this.onEnd?.(message));
-    const clean = this.target.type === 'local' && message === 'Session finished';
+    const clean = (this.target.type === 'local' || this.target.type === 'claude') && message === 'Session finished';
     this.logging = false;
     this.set('ended', message);
     this.panel?.stop();
@@ -188,7 +192,7 @@ export class Session {
     this.hooks.changed(this);
   }
 
-  /** The only way anything is sent to a session. It is called for keys and pastes, never by the app on its own. */
+  /** How keys and pastes are sent to a session. The only other way is claudeType, for the developer link. */
   type(data: string) {
     if (this.status === 'open') {
       const p = this.panel;
@@ -202,6 +206,57 @@ export class Session {
       this.sender?.send(data);
     }
     else if (this.status === 'ended' && data === '\r') void this.connect();
+  }
+
+  // ---------------------------------------------------------------- the developer link
+
+  /** The last lines as text. */
+  read(lines: number): string {
+    const b = this.term.buffer.active;
+    const out: string[] = [];
+    for (let y = b.length - 1; y >= 0 && out.length < lines; y--) {
+      let text = b.getLine(y)!.translateToString(true);
+      while (y > 0 && b.getLine(y)!.isWrapped) text = b.getLine(--y)!.translateToString(false) + text;
+      if (out.length || text) out.unshift(text);
+    }
+    return out.join('\n');
+  }
+
+  /** Stops claudeType, even halfway through a text. */
+  interrupt() { this.halt?.(); }
+
+  /** Types for Claude, and returns what was printed until it went quiet. Only for devices, in a tab that the person switched on. */
+  async claudeType(text: string, why: string, wait: number): Promise<string> {
+    const p = this.panel;
+    if (!p) throw new Error('Claude can type only in serial and telnet tabs');
+    if (this.status !== 'open') throw new Error('That tab isn’t connected');
+    if (this.finding || this.halt) throw new Error('That tab is busy');
+    let out = '';
+    let last = Date.now();
+    let stopped = false;
+    this.halt = () => { stopped = true; };
+    this.tap = (t) => { out = (out + t).slice(-60000); last = Date.now(); };
+    const check = () => {
+      if (stopped) throw new Error('The person stopped this');
+      if (this.status !== 'open') throw new Error('The connection closed');
+    };
+    try {
+      await invoke('note_session', { id: this.id, text: `Claude types ${JSON.stringify(text)}${why && `: ${why}`}` }).catch(() => {});
+      for (const c of text) {
+        check();
+        if (/^b$/i.test(c) && p.atTop && p.overrides.length) throw new Error(`Not logged off: ${p.overrides.map((o) => o.point).join(', ')} still overridden. Release first.`);
+        this.sender?.send(c);
+        await pause(25); // a panel's menu needs a moment after each letter
+      }
+      last = Date.now();
+      const start = last;
+      while (Date.now() - start < wait && (Date.now() - last < 700 || !out)) { check(); await pause(50); }
+      check();
+      return plain(out).slice(-20000);
+    } finally {
+      this.tap = undefined;
+      this.halt = undefined;
+    }
   }
 
   private ack(bytes: number) { if (this.id) void invoke('ack_session', { id: this.id, bytes }); }
@@ -422,5 +477,7 @@ export class Session {
 
 /** What xterm.js sends by itself: answers to queries, and reports of focus and the mouse. Arrow and function keys don't match. */
 const AUTOMATIC = /^\x1b(?:\[[?>]?[\d;]*(?:[cnt]|\$y)|\[\d+;\d+R|\[[IO]|\[<[\d;]+[mM]|\[M[\s\S]{3}|[\]P][\s\S]*)$/;
+/** Output without control codes, and with backspaces and redrawn lines worked in. */
+export const plain = (t: string) => t.replace(/\x1b(?:\[[?>]?[\d;]*[ -/]*[@-~]|[\]P][^\x07\x1b]*(?:\x07|\x1b\\)|.)/g, '').replace(/\r\n/g, '\n').replace(/[^\n\b]\x08/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const fonts = (s: Settings) => `"${s.fontFamily.replace(/"/g, '')}", "JetBrains Mono", "Cascadia Mono", Menlo, monospace`;

@@ -1,4 +1,5 @@
 mod book;
+mod dev;
 mod keys;
 mod logger;
 mod session;
@@ -23,6 +24,7 @@ use tauri_plugin_opener::OpenerExt;
 struct App {
     sessions: Mutex<HashMap<u32, Arc<Mutex<Session>>>>,
     next: AtomicU32,
+    link: Mutex<Option<dev::Link>>,
 }
 
 impl App {
@@ -158,6 +160,42 @@ fn quiet_session(app: State<App>, id: u32, on: bool) {
 }
 
 #[tauri::command(async)]
+fn note_session(app: State<App>, id: u32, text: String) {
+    if let Some(s) = app.get(id) {
+        s.lock().unwrap().note(&text);
+    }
+}
+
+struct Calls(Channel<Value>);
+impl dev::Window for Calls {
+    fn call(&self, id: u64, tool: &str, args: &Value) {
+        let _ = self.0.send(json!({ "id": id, "tool": tool, "args": args }));
+    }
+}
+
+/// Switches the developer link on, and returns the file that tells Claude Code how to reach it.
+#[tauri::command(async)]
+fn dev_start(app: State<App>, on_call: Channel<Value>) -> Result<PathBuf, String> {
+    let dir = store::config_dir();
+    let mut link = app.link.lock().unwrap();
+    *link = None; // the old one removes its file, so it has to go before the new one writes its own
+    *link = Some(dev::Link::start(&dir, Box::new(Calls(on_call)))?);
+    dev::config(&dir)
+}
+
+#[tauri::command(async)]
+fn dev_stop(app: State<App>) {
+    *app.link.lock().unwrap() = None;
+}
+
+#[tauri::command(async)]
+fn dev_reply(app: State<App>, id: u64, value: Value) {
+    if let Some(l) = app.link.lock().unwrap().as_ref() {
+        l.reply(id, value);
+    }
+}
+
+#[tauri::command(async)]
 fn close_session(app: State<App>, id: u32) {
     let s = app.sessions.lock().unwrap().remove(&id);
     drop(s);
@@ -278,6 +316,10 @@ fn clip_write(app: AppHandle, text: String) -> Result<(), String> {
     app.clipboard().write_text(text).map_err(|e| e.to_string())
 }
 
+pub fn mcp() {
+    dev::mcp();
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -286,7 +328,7 @@ pub fn run() {
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, save_hosts, serial_ports, open_session, write_session, ack_session,
-            resize_session, set_baud, quiet_session, close_session, save_file, save_book, load_checkouts, save_checkout, delete_checkout, open_file, pick_folder, fetch_settings,
+            resize_session, set_baud, quiet_session, note_session, dev_start, dev_stop, dev_reply, close_session, save_file, save_book, load_checkouts, save_checkout, delete_checkout, open_file, pick_folder, fetch_settings,
             host_logs, prepare_key, key_works, show_path, open_link, clip_read, clip_write
         ])
         .build(tauri::generate_context!())
@@ -296,6 +338,7 @@ pub fn run() {
                 // Ends every session, so that each log gets its last lines.
                 use tauri::Manager;
                 app.state::<App>().sessions.lock().unwrap().clear();
+                *app.state::<App>().link.lock().unwrap() = None;
             }
         });
 }
