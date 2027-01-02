@@ -95,3 +95,9 @@ npm test && (cd src-tauri && cargo test)
 ```
 
 To publish, make a release on GitHub with a new tag such as `v0.1.0`, or push the tag. GitHub builds all three systems and adds the files that the install command downloads.
+
+## License
+
+Copyright (C) 2027 Kevin Olson
+
+K-Square Terminal is free software under the [GNU General Public License, version 3](LICENSE). You can use, change and share it. If you distribute it, changed or not, you have to offer the source code under the same license. It comes with no warranty.

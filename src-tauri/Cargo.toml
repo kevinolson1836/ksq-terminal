@@ -3,6 +3,7 @@ name = "ksq"
 version = "0.2.0"
 description = "A terminal for local shells, SSH hosts and serial devices"
 edition = "2021"
+license = "GPL-3.0-only"
 
 [lib]
 name = "ksq_lib"
