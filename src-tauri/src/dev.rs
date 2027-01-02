@@ -137,10 +137,11 @@ fn tools() -> Value {
         },
         {
             "name": "type_in_tab",
-            "description": "Types into a serial or telnet tab and returns what was printed in answer. Send \\r for Enter. On a Siemens PXC or other APOGEE field panel, each menu letter acts at once without Enter: the capital letter in a menu word is its key, # cancels, and questions ending in a colon need \\r. Commands act on real equipment, so read the menu on screen before each step and send one step at a time.",
+            "description": "Types into a serial or telnet tab and returns what was printed in answer. Set enter to true to press Enter after the text, or use a line break inside it. On a Siemens PXC or other APOGEE field panel, each menu letter acts at once without Enter: the capital letter in a menu word is its key. One # goes back to the main menu from anywhere. A prompt with a colon and a dashed field needs Enter, except \"Here, Printer\", which takes h or p alone. Commands act on real equipment, so read the menu on screen before each step and send one step at a time.",
             "inputSchema": { "type": "object", "properties": {
                 "tab": tab,
                 "text": { "type": "string", "maxLength": 2000, "description": "Exactly what to type" },
+                "enter": { "type": "boolean", "description": "Press Enter after the text. The text may be empty, to take a prompt's default." },
                 "why": why,
                 "wait_ms": { "type": "integer", "minimum": 0, "maximum": 50000, "description": "The longest to wait for output, 8000 if left out. It returns sooner once the output stops." }
             }, "required": ["tab", "text", "why"] },

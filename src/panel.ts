@@ -69,7 +69,7 @@ export class Reader {
 
   /** The choices when the panel waits at a menu, as word in small letters to key. */
   menu(since = 0): Map<string, string> | undefined {
-    const m = this.prompt(since).match(/^([A-Za-z_]+(?:, ?[A-Za-z_]+)*)\s*\?\s*[-_]?\s*$/);
+    const m = this.prompt(since).match(/^([A-Za-z_][\w]*(?:, ?[A-Za-z_]\w*)*)\s*\?\s*[-_]?\s*$/);
     if (!m || !m[1].includes(',')) return undefined;
     return new Map(m[1].split(/,\s*/).map((w) => [w.toLowerCase(), (w.match(/[A-Z]/) ?? [w[0].toUpperCase()])[0]]));
   }
@@ -82,25 +82,37 @@ export class Reader {
 export class Report {
   rows: Row[] = [];
   private before = '';
+  private named?: { point: string; description: string };
 
   line(text: string) {
     const t = text.trim();
     const m = t.match(ROW);
+    const named = this.named;
+    this.named = undefined;
     if (!m) {
+      // A name that leaves no room has its value on the next line, under the value column.
+      const alone = t.match(/^(\S+)\s+\(([^()]*)\)$/);
+      if (alone) this.named = { point: alone[1], description: alone[2].trim() };
       this.before = /^[^\s()>]+(?: [^\s()>]+)*$/.test(t) && !/^End of report/i.test(t) ? t : '';
       return;
     }
+    if (named && /^\s{20}/.test(text)) {
+      this.rows.push({ ...named, value: m[1].trim(), status: m[2], priority: m[3] });
+      this.before = '';
+      return;
+    }
+    const bare = m[1].match(/^(.*?\S)\s{2,}(\S.*)$/);
     const left = m[1].match(/^(.*?)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s+(.*)$/);
-    let point = left ? left[1] : m[1].replace(/\s+\S+$/, '');
+    let point = left ? left[1] : bare ? bare[1] : m[1].replace(/\s+\S+$/, '');
     if (!point || point.startsWith(':')) point = this.before + point;
-    const value = (left ? left[3] : m[1].match(/\S+$/)?.[0] ?? '').trim().replace(/^\((.*)\)$/, '$1');
+    const value = (left ? left[3] : bare ? bare[2] : m[1].match(/\S+$/)?.[0] ?? '').trim().replace(/^\((.*)\)$/, '$1');
     this.rows.push({ point, description: left?.[2].trim() ?? '', value, status: m[2], priority: m[3] });
     this.before = '';
   }
 }
 
 const NAMES: [RegExp, string][] = [
-  [/^\*ACK\*/, 'Acknowledged alarm'], [/^\*AC\*/, 'Alarm by command'], [/^\*A(\d?)\*/, 'Alarm'], [/^\*F\*/, 'Failed'], [/^\*ODSB\*/, 'Alarm disabled by operator'],
+  [/^\*ACK\*/, 'Acknowledged alarm'], [/^\*AC\*/, 'Alarm by command'], [/^\*A(\d?)\*/, 'Alarm'], [/^\*A\d?P\*/, 'Alarm, Proofing'], [/^\*F\*/, 'Failed'], [/^\*ODSB\*/, 'Alarm disabled by operator'],
   [/^\*PDSB\*/, 'Alarm disabled by program'], [/^\*P\*/, 'Proofing'], [/^\*HAND\*/, 'Hand'], [/^\*T\*/, 'Trouble'], [/^[-*][O0][-*]/, 'Out of service'], [/^-N-/, 'Normal'],
 ];
 /** "*A*-O-" as "Alarm, Out of service". A spreadsheet would take the codes for formulas. */
@@ -108,7 +120,7 @@ export function statusWords(code: string): string {
   return (code.match(/[-*][A-Z0-9]{1,5}[-*]/g) ?? []).map((c) => NAMES.find(([re]) => re.test(c))?.[1] ?? c.slice(1, -1)).join(', ');
 }
 export const statusColor = (code: string): string =>
-  /\*(A\d?|AC|F|T)\*/.test(code) ? 'red' : code === '-N-' || !code ? '' : 'yellow';
+  /\*(A\d?P?|AC|F|T)\*/.test(code) ? 'red' : code === '-N-' || !code ? '' : 'yellow';
 
 /** Points from a pasted list: one on each line, or name and description from two spreadsheet columns. */
 export function parseList(text: string): { point: string; description: string }[] {
@@ -167,7 +179,7 @@ export class Panel {
 
   private report?: Info;
 
-  constructor(private changed: () => void, private events: { logon?(): void; info?(i: Info): void; other?(instance: string): void } = {}) {}
+  constructor(private changed: () => void, private events: { logon?(): void; logoff?(): void; info?(i: Info): void; other?(instance: string): void } = {}) {}
 
   feed(text: string) {
     for (const l of this.reader.feed(text)) {
@@ -194,7 +206,10 @@ export class Panel {
 
   /** "Logged on successfully Field panel <13933>", which can run over two lines. */
   private identify(l: string) {
-    const n = l.match(/<(\d+)>/) && `${this.last} ${l}`.match(/logged on successfully.*field panel\s*<(\d+)>/i)?.[1];
+    if (/logged off successfully/i.test(l)) this.events.logoff?.();
+    // The Time menu also says which panel it is, for a session that was already logged on.
+    const n = l.match(/^\s*Field panel (\d+) +\d\d:\d\d:\d\d /)?.[1]
+      ?? (l.match(/<(\d+)>/) && `${this.last} ${l}`.match(/logged on successfully.*field panel\s*<(\d+)>/i)?.[1]);
     if (!n) return;
     if (n !== this.instance) this.fresh(n);
     this.events.logon?.();
@@ -271,8 +286,12 @@ export class Panel {
   /** Notices points that are commanded and released. */
   private track(line: string) {
     const l = line.trim().replace(/^>/, '');
-    const slot = l.match(/command priority[^:]*:\D*(\d{1,2})/i);
-    if (slot) { this.slot = Number(slot[1]); return; }
+    if (/^\s*>/.test(line)) {
+      if (/^point name/i.test(l)) this.slot = undefined;
+      // Dashes fill the rest of the field. A blank one means 8 on a real panel, the operator's slot.
+      const slot = l.match(/^(?:bacnet )?(?:command )?priority[^:]*:[\s-]*(\d{0,2})[\s-]*$/i);
+      if (slot) { this.slot = Number(slot[1] || 8); return; }
+    }
     // A long name can push the rest of the message onto the next line.
     const whole = /^(commanded to|released)\b/i.test(l) ? `${this.last} ${l}` : l;
     this.last = l;
@@ -283,7 +302,7 @@ export class Panel {
     } else if (off) {
       this.overrides = this.overrides.filter((o) => o.point !== off[1] || (this.slot !== undefined && o.slot !== undefined && o.slot !== this.slot));
     } else return;
-    this.slot = undefined;
+    // The priority holds for all of them when a wildcard was used, until the next point name is asked.
     this.changed();
   }
 

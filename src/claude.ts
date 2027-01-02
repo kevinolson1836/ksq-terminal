@@ -1,9 +1,9 @@
 /** The developer link to Claude Code: which tabs it may use, what it may do there, and a list of all it did. */
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { h, toast } from './dom';
-import type { Session } from './session';
+import { enterKeys, type Session } from './session';
 
-interface Call { id: number; tool: string; args: { tab?: string; text?: string; lines?: number; wait_ms?: number; why?: string } }
+interface Call { id: number; tool: string; args: { tab?: string; text?: string; lines?: number; enter?: boolean; wait_ms?: number; why?: string } }
 interface Entry { at: number; tab: string; did: string; why: string; out: string; bad?: boolean }
 interface App { tabs(): Session[]; id(s: Session): string; active(): Session | undefined; open(): void; changed(): void }
 
@@ -82,7 +82,7 @@ export class Claude {
       return out;
     }
     if (tool === 'type_in_tab') {
-      const text = String(args.text ?? '');
+      const text = enterKeys(String(args.text ?? '')) + (args.enter === true ? '\r' : '');
       const e = this.say({ tab: s.name, did: `Typed ${keyNames(text)}`, why, out: '' });
       try {
         const wait = args.wait_ms === undefined ? 8000 : Math.max(0, Math.min(50000, Number(args.wait_ms) || 0));

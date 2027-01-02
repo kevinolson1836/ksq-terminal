@@ -23,6 +23,7 @@ export const WANTED = [
   { name: 'Device settings', keys: 'S, H, F, C, V, D', has: 'location, description, COV', is: /^bacnet device report/i },
   { name: 'Field panel log', keys: 'S, H, F, L', has: 'panels on the network', is: /^field panel log report/i },
   { name: 'FLN devices', keys: 'A, N, T, L', has: 'TECs and their addresses', is: /^tec log report/i },
+  { name: 'MS/TP devices', keys: 'A, N, M, L', has: 'devices on the MS/TP FLN', is: /^ms-?\/?tp.*report/i },
 ];
 const order = (t: string) => { const i = WANTED.findIndex((w) => w.is.test(t)); return i < 0 ? WANTED.length : i; };
 
@@ -36,15 +37,18 @@ export function reportTitle(line: string): string | undefined {
 
 const tidy = (v: string) => v.trim().replace(/\b\d{1,3}\. *\d{1,3}\. *\d{1,3}\. *\d{1,3}\b/g, (ip) => ip.replace(/ /g, ''));
 
+/** Values far apart are columns of their own, as in "115200 bps           Alarm      Report". */
+const cols = (v: string) => v.split(/\s{5,}/).map((c) => c.replace(/\s+/g, ' '));
+
 /** "Label : value" lines as pairs, table lines as cells, and headings as one cell. */
 export function infoRows(lines: string[]): string[][] {
   return lines.flatMap((l) => {
     const t = l.trim();
-    if (!t || /^[-=_ ]+$/.test(t)) return [];
+    if (!t || /^[-=_ ]+$/.test(t) || /^<"?\d+"? to /.test(t)) return [];
     const pair = t.match(/^([^:]{2,50}?)\s*:(?:\s+(.*))?$/);
-    if (pair && !/^\d+$/.test(pair[1])) return [[pair[1], tidy(pair[2] ?? '')]];
+    if (pair && !/^\d+$/.test(pair[1])) return [[pair[1].replace(/\s+/g, ' '), ...cols(tidy(pair[2] ?? ''))]];
     const panel = t.match(/^(>?)\s*(\d+)\s+(\S+)\s+(\S.*)$/);
-    if (panel) return [[panel[2] + (panel[1] ? ' (this panel)' : ''), panel[3], panel[4]]];
+    if (panel) return [[panel[2] + (panel[1] ? ' (this panel)' : ''), panel[3], ...panel[4].split(/\s{2,}/)]];
     const cells = t.split(/\s{2,}/);
     if (cells.length > 1) return [cells];
     return [/^[A-Z<][\w<> ]{2,38}$/.test(t) ? [t] : [t, '']];
@@ -54,7 +58,7 @@ export function infoRows(lines: string[]): string[][] {
 /** The first value with a label, looking through the most telling report first. */
 export function fact(info: Info[], label: RegExp): string {
   for (const i of [...info].sort((a, b) => order(a.title) - order(b.title))) {
-    const r = infoRows(i.lines).find((x) => x.length === 2 && label.test(x[0]) && x[1]);
+    const r = infoRows(i.lines).find((x) => x.length > 1 && label.test(x[0]) && x[1]);
     if (r) return r[1];
   }
   return '';
@@ -64,7 +68,7 @@ export const instanceOf = (info: Info[]) => fact(info, /^device instance number$
 
 export const facts = (info: Info[]): [string, string][] => ([
   ['IP address', /^ip address$/i], ['Netmask', /^netmask$/i], ['Gateway', /^gateway address$/i], ['MAC address', /^mac address$/i], ['Firmware', /^firmware revision$/i],
-  ['Site', /^site name$/i], ['BLN', /^bln name$/i], ['Location', /^device location$/i], ['FLN type', /^fln type$/i], ['FLN baud rate', /^(mstp fln|fln1) baud rate$/i],
+  ['Site', /^site name$/i], ['BLN', /^bln name$/i], ['Location', /^device location$/i], ['FLN type', /^fln type$/i], ['FLN baud rate', /^((mstp fln|fln1) baud rate|fln #1)$/i], ['MS/TP ALN baud rate', /^mstp aln baud rate$/i], ['Battery', /^battery status$/i], ['Link', /^link status$/i],
 ] as [string, RegExp][]).map(([n, re]) => [n, fact(info, re)] as [string, string]).filter(([, v]) => v);
 
 /** FLN devices as table rows, with the column names first. Lines in an unknown form are kept whole. */

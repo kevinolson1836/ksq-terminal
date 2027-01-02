@@ -163,6 +163,7 @@ details.report { display: block; }
 .report pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font: 11.5px/1.5 var(--mono); user-select: text; }
 .facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0; flex: none; }
 .facts dt { color: var(--soft); }
+.facts dd.bad { color: var(--red); }
 .facts dd { margin: 0; overflow-wrap: anywhere; user-select: text; font-weight: 600; }
 .saved-row { display: flex; align-items: center; border-radius: 4px; }
 .saved-row:hover { background: var(--hover); }

@@ -14,7 +14,7 @@ const fail = (e: unknown) => toast((e as Error).message ?? String(e), { bad: tru
 
 const detail = (o: Override) => h('div', { class: 'what' }, h('span', { class: 'point' }, o.point), h('small', {}, `${o.value} · ${o.slot ? `priority ${o.slot} · ` : ''}${clock(o.at)}`));
 
-const HOW = 'To release one, type P, O, R, then the point name and its priority. It leaves this list when the panel confirms it.';
+const HOW = 'To release one, type P, O, R, then the point name, its priority and Y. It leaves this list when the panel confirms it.';
 
 /** Reminds of points that are still overridden, before a disconnect. Releasing them is left to the person's own typing. */
 export function leaveDialog(s: Session, anyway: string, go: () => void, done: () => void) {
@@ -246,7 +246,7 @@ export class Tools {
       h('pre', {}, i.lines.join('\n').trim()));
     const more = info.filter((i) => !WANTED.some((w) => w.is.test(i.title)));
     this.panelBox.replaceChildren(
-      found.length ? h('dl', { class: 'facts' }, ...found.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : h('p', { class: 'hint' }, 'The instance number shows here when you log on, and the rest when the panel prints these reports.'),
+      found.length ? h('dl', { class: 'facts' }, ...found.flatMap(([k, v]) => [h('dt', {}, k), h('dd', { class: k === 'Battery' && !/^ok|good|normal/i.test(v) ? 'bad' : '' }, v)])) : h('p', { class: 'hint' }, 'The instance number shows here when you log on, and the rest when the panel prints these reports.'),
       h('p', { class: 'hint' }, 'Type the keys at the panel’s main menu. Each report is kept as it prints, and goes into the Excel file.'),
       ...WANTED.map((w) => {
         const i = info.find((x) => w.is.test(x.title));

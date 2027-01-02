@@ -13,6 +13,9 @@ const TOP = 'Point, Application, Time, Message, Cancel, System, passWord, Bye';
 const POINT = 'Log, Display, Command, Edit, Operation, Monitor, Alarm,\r\n Trend, Quit';
 type State = { menu: string; keys: Record<string, () => void> } | { ask: string; then: (v: string) => void; hide?: boolean };
 
+/** A field is shown with dashes, and the cursor goes back to its start. */
+const FIELD = `${'-'.repeat(20)}${'\b'.repeat(20)}`;
+
 export class FakePanel {
   points: Point[] = [
     ['BLD990.AHU01.MAD', 'MIXED AIR DMPR', '11.0', '', '-N-'], ['BLD990.AHU01.SAT', 'SUPPLY AIR TEMP', '55.2', 'DEG F', '-N-'],
@@ -20,6 +23,8 @@ export class FakePanel {
     ['BLD990.FLR01.RM101.TEC:ROOM TEMP', 'RM101 TEC RM TMP', '74.0', 'DEG F', '-N-'],
   ].map(([name, desc, value, unit, status]) => ({ name, desc, value, unit, status, slots: new Map() }));
   drift = true;
+  /** Columns and priorities as firmware 3.2.4 prints them, rather than the manual. */
+  real = false;
   received = '';
   /** What the point monitor watches, and how long it waits between passes. */
   monitored = ['BLD990.AHU01.SAT', 'BLD990.AHU01.MAD', 'BLD990.FLR01.RM101.TEC:ROOM TEMP'];
@@ -31,8 +36,8 @@ export class FakePanel {
   constructor(out: (s: string) => void, loggedOn = false) { this.out = out; if (loggedOn) this.top(); else this.hello(); }
 
   private menu(menu: string, keys: Record<string, () => void>) { this.state = { menu, keys }; this.out(`\r\n>${menu}? `); }
-  private ask(ask: string, then: (v: string) => void, hide = false) { this.state = { ask, then, hide }; this.typed = ''; this.out(`\r\n>${ask}`); }
-  private again() { if ('menu' in this.state) this.out(`\r\n>${this.state.menu}? `); else this.out(`\r\n>${this.state.ask}`); }
+  private ask(ask: string, then: (v: string) => void, hide = false) { this.state = { ask, then, hide }; this.typed = ''; this.out(`\r\n>${ask}${FIELD}`); }
+  private again() { if ('menu' in this.state) this.out(`\r\n>${this.state.menu}? `); else this.out(`\r\n>${this.state.ask}${FIELD}`); }
   private say(s: string) { this.out(`\r\n${s}`); }
 
   hello() { this.menu('Time, Message, Cancel, Hello', { H: () => this.ask('Enter user initials : ', () => this.ask('Enter user password : ', (p) => {
@@ -102,10 +107,13 @@ export class FakePanel {
     for (const p of rows) {
       if (this.drift && p.name.endsWith('SAT') && !p.slots.size) p.value = (parseFloat(p.value) + 0.3).toFixed(1);
       const slot = [...p.slots.keys()].sort((a, b) => a - b)[0];
-      const pri = slot === undefined ? 'NONE' : slot === 8 ? 'OPER' : `BN${String(slot).padStart(2, '0')}`;
+      const pri = slot === undefined ? 'NONE' : slot === 8 && !this.real ? 'OPER' : `BN${String(slot).padStart(2, '0')}`;
       const value = `${slot === undefined ? p.value : p.slots.get(slot)}${p.unit ? ` ${p.unit}` : ''}`;
       const [name, sub] = p.name.split(':');
-      if (sub) { this.say(name); this.say(`         :${sub}    (${p.desc}) (${value})    ${p.status}   ${pri}`); }
+      if (this.real) {
+        const end = `${value.padEnd(17)}${p.status.padEnd(10)}${pri}`;
+        if (sub) { this.say(name); this.say(`  :${sub} (${p.desc})`.padEnd(46) + end); } else this.say(`${name} (${p.desc})`.padEnd(46) + end);
+      } else if (sub) { this.say(name); this.say(`         :${sub}    (${p.desc}) (${value})    ${p.status}   ${pri}`); }
       else this.say(`${name} (${p.desc})   ${value}    ${p.status}   ${pri}`);
     }
   }
@@ -121,7 +129,7 @@ export class FakePanel {
   private operation() { this.menu('Enable, Disable, Status, Release, Quit', { Q: () => this.point(), R: () => this.ask('Point name : ', (v) => {
     const p = this.find(v)[0];
     if (!p) { this.say('Point not found'); return this.operation(); }
-    this.ask('BACnet Command Priority (8 - 16) : ', (s) => { p.slots.delete(Number(s)); this.say(`Point ${p.name} released`); this.operation(); });
+    this.ask('BACnet Command Priority (8 - 16) : ', (s) => { p.slots.delete(Number(s) || 8); this.say(`Point ${p.name} released`); this.operation(); });
   }) }); }
 
   input(text: string) {
@@ -141,7 +149,7 @@ export class FakePanel {
         if (f) f(); else this.again();
       } else if (c === '\r') s.then(this.typed.trim());
       else if (c === '\b' || c === '\x7f') { if (this.typed) { this.typed = this.typed.slice(0, -1); this.out('\b \b'); } }
-      else { this.typed += c; if (!s.hide) this.out(c); }
+      else { this.typed += c; this.out(s.hide ? '?' : c); }
     }
   }
 }
@@ -156,6 +164,7 @@ if (process.argv[1]?.endsWith('fakepanel.ts')) {
       c.on('error', () => {});
       c.write(Buffer.from([255, 251, 1, 255, 251, 3]));
       const p = new FakePanel((s) => c.write(s, 'latin1'));
+      p.real = !!process.env.REAL;
       // SWAP makes the second visitor meet another panel, as when the cable is moved.
       if (process.env.SWAP === String(visits)) { p.instance = 20001; p.node = 'PXC-OTHER'; }
       c.on('close', () => p.end());

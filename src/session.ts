@@ -226,7 +226,8 @@ export class Session {
   interrupt() { this.halt?.(); }
 
   /** Types for Claude, and returns what was printed until it went quiet. Only for devices, in a tab that the person switched on. */
-  async claudeType(text: string, why: string, wait: number): Promise<string> {
+  async claudeType(typed: string, why: string, wait: number): Promise<string> {
+    const text = enterKeys(typed);
     const p = this.panel;
     if (!p) throw new Error('Claude can type only in serial and telnet tabs');
     if (this.status !== 'open') throw new Error('That tab isn’t connected');
@@ -271,6 +272,11 @@ export class Session {
       this.saving = window.setTimeout(() => this.savePanel(), 300);
     }, {
       logon: () => this.recognize(),
+      logoff: () => {
+        // The panel also does this by itself after some minutes without typing.
+        const n = panel.overrides.length;
+        if (n) toast(`${this.name} logged off with ${n} point${n > 1 ? 's' : ''} still overridden`, { bad: true });
+      },
       info: (i) => {
         this.recognize();
         if (this.checkout) { this.checkout.info = withInfo(this.checkout.info, i); this.keep(); }
@@ -425,7 +431,11 @@ export class Session {
 
   async paste() {
     const text = await invoke<string>('clip_read');
-    if (text) this.term.paste(text);
+    // At a menu every letter is a command, so a stray paste could change something.
+    const keys = text.replace(/\s+$/, '');
+    if (this.panel?.reader.menu() && keys.length > 1) {
+      toast(`Not pasted: the panel is at a menu, where “${keys.length > 30 ? `${keys.slice(0, 30)}…` : keys}” would act as ${keys.length} menu keys`, { bad: true, action: 'Paste anyway', run: () => { this.term.paste(text); this.term.focus(); } });
+    } else if (text) this.term.paste(text);
     this.term.focus();
   }
 
@@ -477,6 +487,9 @@ export class Session {
 
 /** What xterm.js sends by itself: answers to queries, and reports of focus and the mouse. Arrow and function keys don't match. */
 const AUTOMATIC = /^\x1b(?:\[[?>]?[\d;]*(?:[cnt]|\$y)|\[\d+;\d+R|\[[IO]|\[<[\d;]+[mM]|\[M[\s\S]{3}|[\]P][\s\S]*)$/;
+/** Enter as the one character that a device takes, however it was written: a line break, or a spelled-out \\r or \\n. */
+export const enterKeys = (t: string) => t.replace(/\\r\\n|\\r|\\n|\r\n|\n/g, '\r');
+
 /** Output without control codes, and with backspaces and redrawn lines worked in. */
 export const plain = (t: string) => t.replace(/\x1b(?:\[[?>]?[\d;]*[ -/]*[@-~]|[\]P][^\x07\x1b]*(?:\x07|\x1b\\)|.)/g, '').replace(/\r\n/g, '\n').replace(/[^\n\b]\x08/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

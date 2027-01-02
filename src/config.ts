@@ -75,9 +75,9 @@ export const DEFAULT_RULES: Rule[] = [
 
 /** Status and priority codes in point reports, from the APOGEE field panel manual. */
 export const PANEL_RULES: Rule[] = [
-  { name: 'Menus (so that the word Alarm in one is not red)', pattern: String.raw`^>[A-Za-z_]+(?:, ?[A-Za-z_]+)+[,?]`, color: 'white', on: true },
-  { name: 'Alarm, failed, trouble', pattern: String.raw`\*(?:A\d?|AC|F|T)\*`, color: 'red', on: true },
-  { name: 'Hand, out of service, off', pattern: String.raw`\*(?:HAND|ACK|ODSB|PDSB|P|O)\*|-[O0]-`, color: 'yellow', on: true },
+  { name: 'Menus (so that the word Alarm in one is not red)', pattern: String.raw`^>[A-Za-z_]\w*(?:, ?[A-Za-z_]\w*)+[,?]`, color: 'white', on: true },
+  { name: 'Alarm, failed, trouble', pattern: String.raw`\*(?:A\d?P?|AC|F|T)\*`, color: 'red', on: true },
+  { name: 'Hand, out of service, off', pattern: String.raw`\*(?:HAND|ACK|ODSB|PDSB|PF?|O)\*|-[O0]-`, color: 'yellow', on: true },
   { name: 'Normal', pattern: '-N-', color: 'green', on: true },
   { name: 'Operator priority', pattern: String.raw`\b(?:OPER|BN0?8)(?=\s*$)`, color: 'magenta', on: true },
   { name: 'Other priorities', pattern: String.raw`\b(?:SMOKE|EMER|PDL|BN\d{1,2})(?=\s*$)`, color: 'yellow', on: true },
@@ -109,6 +109,13 @@ export const defaults = (): Settings => ({
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
+/** Patterns that were defaults before. A saved copy that was never changed gets the newer one. */
+const OLDER: Record<string, string> = {
+  [String.raw`\*(?:A\d?|AC|F|T)\*`]: PANEL_RULES[1].pattern,
+  [String.raw`\*(?:HAND|ACK|ODSB|PDSB|P|O)\*|-[O0]-`]: PANEL_RULES[2].pattern,
+  [String.raw`^>[A-Za-z_]+(?:, ?[A-Za-z_]+)+[,?]`]: PANEL_RULES[0].pattern,
+};
+
 /** Saved values over the defaults. Anything of the wrong kind is ignored. */
 export function readSettings(saved: unknown): Settings {
   const s = obj(saved);
@@ -121,7 +128,7 @@ export function readSettings(saved: unknown): Settings {
     const list = s[k];
     if (Array.isArray(list)) {
       out[k] = list.map(obj).filter((r) => typeof r.pattern === 'string').map((r) => ({
-        name: String(r.name ?? ''), pattern: String(r.pattern), color: String(r.color ?? 'yellow'),
+        name: String(r.name ?? ''), pattern: (k === 'panelRules' && OLDER[String(r.pattern)]) || String(r.pattern), color: String(r.color ?? 'yellow'),
         ignoreCase: r.ignoreCase === true, on: r.on !== false,
       }));
     }

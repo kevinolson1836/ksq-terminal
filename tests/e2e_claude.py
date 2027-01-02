@@ -17,7 +17,7 @@ while not os.path.exists(B): time.sleep(.05)
 STATE = OUT + '/state.json'
 fake = lambda *a, **e: procs.append(subprocess.Popen(['node', ROOT + '/tests/fakepanel.ts', *a], env={**os.environ, **e}))
 RAW = OUT + '/raw'
-fake('2323', STATE=STATE); fake(B, '19200', A, RAW=RAW)
+fake('2323', STATE=STATE, REAL='1'); fake(B, '19200', A, RAW=RAW)
 os.environ.update(KSQ_HOME=HOME, KSQ_EXTRA_PORT=A, HOME=OUT + '/user', KSQ_SAVE_TO=OUT)
 time.sleep(2)
 opts = ArgOptions(); opts.set_capability('browserName', 'wry'); opts.set_capability('tauri:options', {'application': APP})
@@ -106,6 +106,8 @@ try:
     r = one('type_in_tab', tab=tab, text='hCLD\rpanel\r', why='Logging on'); ok('it logs on and gets the answer', not r[0] and 'Logged on successfully' in r[1] and r[1].rstrip().endswith('Bye?') and '\x1b' not in r[1], r)
     r = one('type_in_tab', tab=tab, text='plBLD990.AHU01*\r', why='Listing the AHU points'); ok('it can log points', 'BLD990.AHU01.SAT' in r[1], r)
     ok('the person sees what it typed and why', 'plBLD990.AHU01*⏎' in text('.claude') and 'Listing the AHU points' in text('.claude') and 'POINT LOG' in screen(), text('.claude')); shot('1-working')
+    r = one('type_in_tab', tab=tab, text='lBLD990.AHU01.SAT\\r', why='Enter spelled out'); ok('a spelled-out Enter is pressed, not typed', 'End of report' in r[1] and '\\' not in received(), (r, received()[-40:]))
+    r = one('type_in_tab', tab=tab, text='lBLD990.AHU01.SAT', enter=True, why='Enter as an option'); ok('so is Enter as an option', 'End of report' in r[1], r)
     r = one('read_tab', tab=tab, lines=5); ok('it can read', 'End of report' in r[1], r)
     one('type_in_tab', tab=tab, text='cvBLD990.AHU01.MAD\r7\r8\rqq', why='Commanding a test point'); ok('commands count as overrides', until(lambda: '1 overridden' in text('.status')))
     r = one('type_in_tab', tab=tab, text='b', why='Logging off'); ok('logging off with overrides is refused', r[0] and 'BLD990.AHU01.MAD' in r[1], r)
